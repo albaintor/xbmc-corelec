@@ -27,6 +27,17 @@ extern "C"
 
 namespace AM9
 {
+KODI_VP_STREAM_INFO ProcessorStream(const CDVDStreamInfo& hints,int quality)
+{
+  const bool mvc=IsMVC(hints),tab=IsTAB(hints);
+  const bool stereo=StereoSource(hints);
+  const auto fps=double(hints.fpsrate)/hints.fpsscale;
+  const auto cadence=PlaybackCadence(fps,stereo);
+  return {static_cast<uint32_t>(quality),stereo?2u:1u,fps,KODI_VP_I420,
+          uint32_t(hints.width*(mvc || tab?2:1)),uint32_t(tab?hints.height/2:hints.height),
+          stereo?KODI_VP_LAYOUT_SBS:KODI_VP_LAYOUT_MONO,cadence.fps};
+}
+
 class Codec final : public CDVDVideoCodec
 {
   std::unique_ptr<CDVDVideoCodecFFmpeg> software;
@@ -57,6 +68,7 @@ class Codec final : public CDVDVideoCodec
   double nextMVC{DVD_NOPTS_VALUE};
   MVC stereo;
   AM9FrameInfo pair;
+  std::shared_ptr<VideoProcessing::Module> processor;
   std::unique_ptr<VideoProcessing::Prepare> prepare;
   std::vector<std::shared_ptr<VideoProcessing::PreparedField>> fields;
   inline static std::atomic<uint64_t> serial{1};
@@ -324,7 +336,8 @@ class Codec final : public CDVDVideoCodec
   }
 
 public:
-  explicit Codec(CProcessInfo& info): CDVDVideoCodec(info) {}
+  Codec(CProcessInfo& info,std::shared_ptr<VideoProcessing::Module> module)
+    : CDVDVideoCodec(info),processor(std::move(module)) {}
   const char* GetName() override
   {
     if (vpu) return mvc ? "am9-vpu-mvc" : "am9-vpu";
@@ -421,8 +434,7 @@ public:
     prepare.reset();
     dmaEnabled=access("/storage/.config/am9-disable-dmabuf",F_OK)!=0;
     dmaCount=0;
-    prepare=std::make_unique<VideoProcessing::Prepare>(KODI_VP_STREAM_INFO{
-      static_cast<uint32_t>(level),static_cast<uint32_t>(eyes),fps});
+    prepare=std::make_unique<VideoProcessing::Prepare>(processor,ProcessorStream(h,level));
     if(!prepare->Valid())prepare.reset();
     CLog::Log(LOGINFO,"AM9 VPU selection {}x{} codec={} profile={} mvc={} amcodec={} forcedSW={} retry={} even={}",
               h.width,h.height,int(h.codec),int(h.profile),mvc,
@@ -764,6 +776,7 @@ public:
       ++prepCount;
       b.videoBuffer->Acquire();
       pair.future=std::shared_ptr<CVideoBuffer>(b.videoBuffer,[](CVideoBuffer* p){p->Release();});
+      pair.processor=processor;
       pair.currentId=currentId;
       pair.views=eyes;
       pair.hdmi3D=hdmi3D;
@@ -831,7 +844,8 @@ public:
 
 std::unique_ptr<CDVDVideoCodec> Create(CProcessInfo& info, CDVDStreamInfo& h, CDVDCodecOptions& options)
 {
-  if (!Level(h))
+  const int level=Level(h);
+  if (!level)
   {
     CLog::Log(LOGINFO,"AM9 MEMC rejected {}x{} rate={}/{} codec={} profile={} tag={:08x} stereo='{}' "
               "extra={} avcC={} interlaced={} depth={} hdr={} rotation={} crypto={} external={} 2D={} 3D={}",
@@ -843,8 +857,9 @@ std::unique_ptr<CDVDVideoCodec> Create(CProcessInfo& info, CDVDStreamInfo& h, CD
               CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt("videoplayer.am9memc3d"));
     return {};
   }
-  if (!VideoProcessing::Api()) return {};
-  auto decoder=std::make_unique<Codec>(info);
+  auto processor=VideoProcessing::Select(ProcessorStream(h,level));
+  if(!processor)return {};
+  auto decoder=std::make_unique<Codec>(info,std::move(processor));
   if (decoder->Open(h,options)) return decoder;
   CLog::Log(LOGWARNING,"AM9 MEMC open failed stereo='{}' tag={:08x}",h.stereo_mode,unsigned(h.codec_tag));
   return {};

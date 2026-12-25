@@ -42,11 +42,12 @@ struct DoviRpu
 };
 
 // Source pair of an interpolated picture, empty without interpolation
-namespace VideoProcessing { struct PreparedField; }
+namespace VideoProcessing { class Module; struct PreparedField; }
 struct AM9FrameInfo
 {
   std::shared_ptr<CVideoBuffer> future;
   std::shared_ptr<VideoProcessing::PreparedField> prepared;
+  std::shared_ptr<VideoProcessing::Module> processor;
   unsigned filmSteps{};
   bool pacedMVC{}, doubleRate{}, duplicateView{}, usePrepared{}, topBottom{}, swapEyes{}, hdmi3D{};
   uint64_t currentId{}, futureId{}, streamId{}, outputId{};

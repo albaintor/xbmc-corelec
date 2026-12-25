@@ -51,9 +51,3 @@ if(TARGET ${APP_NAME_LC}::OpenGLES AND ("android" IN_LIST CORE_PLATFORM_NAME_LC 
 endif()
 
 core_add_library(videorenderers)
-
-# Experimental AM9 processor is a separate, replaceable shared library.
-if(TARGET ${APP_NAME_LC}::AML AND TARGET ${APP_NAME_LC}::OpenGLES AND TARGET ${APP_NAME_LC}::EGL)
-  add_subdirectory(${CORE_SOURCE_DIR}/tools/video-processing/am9
-                   ${CMAKE_CURRENT_BINARY_DIR}/video-processing-am9)
-endif()

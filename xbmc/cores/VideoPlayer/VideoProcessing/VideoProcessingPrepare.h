@@ -10,8 +10,9 @@ namespace VideoProcessing
 class Prepare
 {
 public:
-  explicit Prepare(const KODI_VP_STREAM_INFO& stream) : m_api(Api()),
-      m_context(m_api ? m_api->prepare_create(&stream) : nullptr) {}
+  Prepare(std::shared_ptr<Module> module,const KODI_VP_STREAM_INFO& stream)
+    : m_module(std::move(module)),m_api(m_module->Api()),
+      m_context(m_api->prepare_create(&stream)) {}
   ~Prepare() { if (m_context) m_api->prepare_destroy(m_context); }
   Prepare(const Prepare&) = delete;
   Prepare& operator=(const Prepare&) = delete;
@@ -41,7 +42,7 @@ public:
     {
       auto& field = batch.fields[i];
       if (!field.handle) continue;
-      auto owned = std::make_shared<PreparedField>(field,*m_api);
+      auto owned = std::make_shared<PreparedField>(field,m_module);
       field.handle = nullptr;
       result.push_back(std::move(owned));
     }
@@ -49,6 +50,7 @@ public:
   }
 
 private:
+  const std::shared_ptr<Module> m_module;
   const KODI_VP_API* m_api{};
   void* m_context{};
 };

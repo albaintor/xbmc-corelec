@@ -225,3 +225,24 @@ TEST_F(TestAddonInfoBuilder, TestGenerate_DBEntry)
   ASSERT_NE(info, addon->ExtraInfo().end());
   EXPECT_EQ(info->second, "marsian");
 }
+
+TEST_F(TestAddonInfoBuilder, VideoProcessorExtension)
+{
+  const std::string xml=R"xml(
+<addon id="video.processing.test" name="Test video processor" version="0.1.0"
+       provider-name="Test">
+  <requires>
+    <import addon="kodi.binary.instance.videoprocessor" version="2.0.0"/>
+  </requires>
+  <extension point="kodi.videoprocessor" library="libtest-video-processor.so"/>
+  <extension point="kodi.addon.metadata"><platform>all</platform></extension>
+</addon>
+)xml";
+  CXBMCTinyXML2 doc;
+  ASSERT_TRUE(doc.Parse(xml));
+  auto addon=CAddonInfoBuilder::Generate(doc.RootElement(),RepositoryDirInfo{});
+  ASSERT_NE(nullptr,addon);
+  EXPECT_EQ(AddonType::VIDEOPROCESSOR,addon->MainType());
+  EXPECT_EQ("libtest-video-processor.so",addon->LibName());
+  EXPECT_EQ("kodi.videoprocessor",CAddonInfo::TranslateType(addon->MainType()));
+}

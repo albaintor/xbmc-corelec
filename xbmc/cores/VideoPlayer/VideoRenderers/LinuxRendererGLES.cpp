@@ -427,6 +427,7 @@ bool CLinuxRendererGLES::Flush(bool saveBuffers)
   if (!saveBuffers)
   {
     if (m_am9) m_am9->Clear();
+    m_am9.reset();
     for (int i = 0; i < m_NumYUVBuffers; i++)
     {
       DeleteTexture(i);
@@ -1211,9 +1212,14 @@ bool CLinuxRendererGLES::Render(unsigned int flags, int index)
   const auto& meta = slot.am9;
   const bool clocked=meta.pacedMVC && m_am9ClockIndex==index && m_am9ClockTick!=0;
   const float rawPhase=clocked?m_am9ClockPhase:meta.phase;
-  if (meta.future && slot.videoBuffer && m_currentField == FIELD_FULL && m_format == AV_PIX_FMT_YUV420P)
+  if (meta.processor && meta.future && slot.videoBuffer && m_currentField == FIELD_FULL && m_format == AV_PIX_FMT_YUV420P)
   {
-    if (!m_am9) m_am9 = std::make_unique<VideoProcessing::Renderer>();
+    if (m_am9 && m_am9->Owner()!=meta.processor)
+    {
+      m_am9->Clear();
+      m_am9.reset();
+    }
+    if (!m_am9) m_am9=std::make_unique<VideoProcessing::Renderer>(meta.processor);
     auto frame=[](CVideoBuffer* buffer,uint64_t serial)
     {
       KODI_VP_FRAME result{};

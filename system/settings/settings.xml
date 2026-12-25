@@ -47,6 +47,18 @@
         </setting>
       </group>
       <group id="2" label="19177">
+        <setting id="videoplayer.processor" type="addon" label="39866" help="39867">
+          <requirement>HAVE_AMCODEC</requirement>
+          <level>1</level>
+          <default></default>
+          <constraints>
+            <addontype>kodi.videoprocessor</addontype>
+            <allowempty>true</allowempty>
+          </constraints>
+          <control type="button" format="addon">
+            <show more="true" details="true">installed</show>
+          </control>
+        </setting>
         <setting id="videoplayer.am9memc2d" type="integer" label="39851" help="39856">
           <requirement>HAVE_AMCODEC</requirement>
           <level>1</level>

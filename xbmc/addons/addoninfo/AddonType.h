@@ -68,6 +68,7 @@ enum class AddonType
   GAME,
   //@}
 
+  VIDEOPROCESSOR,
   MAX_TYPES
 };
 

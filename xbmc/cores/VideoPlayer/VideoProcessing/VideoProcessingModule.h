@@ -11,8 +11,7 @@
 
 namespace VideoProcessing
 {
-// Module lifetime is explicit. Playback uses a process-lifetime instance:
-// queued fields and the render thread can outlive the decoder.
+// Shared ownership keeps the module loaded until the last frame and renderer release it.
 class Module
 {
 public:
@@ -30,7 +29,7 @@ public:
     auto query = reinterpret_cast<KODI_VP_QUERY>(dlsym(m_handle, KODI_VP_QUERY_SYMBOL));
     const auto* api = query ? query(&host) : nullptr;
     if (api && api->version == KODI_VP_ABI_VERSION && api->size >= sizeof(KODI_VP_API) &&
-        api->name && api->prepare_create && api->prepare_destroy && api->prepare_reuses &&
+        api->name && api->supports_stream && api->prepare_create && api->prepare_destroy && api->prepare_reuses &&
         api->prepare_submit && api->field_release && api->render_create &&
         api->render_clear && api->render_destroy && api->render)
     {

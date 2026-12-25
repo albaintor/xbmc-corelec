@@ -25651,7 +25651,19 @@ msgctxt "#39865"
 msgid "Automatic (2x for 3D, 60 fps for 2D)"
 msgstr ""
 
-#empty strings from id 39866 to 39899
+#. Video postprocessing add-on category and selection
+#: system/settings/settings.xml
+msgctxt "#39866"
+msgid "Video processing add-ons"
+msgstr ""
+
+#. Description of video processor add-on selection
+#: system/settings/settings.xml
+msgctxt "#39867"
+msgid "Select an installed video processor. If none is selected, the only enabled compatible processor is used. Processing is off when both quality settings are disabled."
+msgstr ""
+
+#empty strings from id 39868 to 39899
 
 #. List formatting: pattern used to join a list of exactly two items, e.g. "A and B"
 #. STR_LIST_AND_TWO
