@@ -42,13 +42,13 @@ struct DoviRpu
 };
 
 // Source pair of an interpolated picture, empty without interpolation
-namespace AM9 { struct AdlaFlow; }
+namespace VideoProcessing { struct PreparedField; }
 struct AM9FrameInfo
 {
   std::shared_ptr<CVideoBuffer> future;
-  std::shared_ptr<AM9::AdlaFlow> adla;
+  std::shared_ptr<VideoProcessing::PreparedField> prepared;
   unsigned filmSteps{};
-  bool pacedMVC{}, doubleRate{}, duplicateView{}, useAdla{}, topBottom{}, swapEyes{}, hdmi3D{};
+  bool pacedMVC{}, doubleRate{}, duplicateView{}, usePrepared{}, topBottom{}, swapEyes{}, hdmi3D{};
   uint64_t currentId{}, futureId{}, streamId{}, outputId{};
   double targetFps{}, pairDuration{};
   bool cut{};

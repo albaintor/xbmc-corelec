@@ -7,10 +7,8 @@
  */
 
 #include "LinuxRendererGLES.h"
-#include "AM9GLES.h"
+#include "../VideoProcessing/VideoProcessing.h"
 #include "../DVDCodecs/Video/AM9Dma.h"
-#include "../DVDCodecs/Video/AM9Motion.h"
-#include <chrono>
 
 #include "RenderFactory.h"
 #include "ServiceBroker.h"
@@ -429,7 +427,6 @@ bool CLinuxRendererGLES::Flush(bool saveBuffers)
   if (!saveBuffers)
   {
     if (m_am9) m_am9->Clear();
-    m_am9Fallback = false;
     for (int i = 0; i < m_NumYUVBuffers; i++)
     {
       DeleteTexture(i);
@@ -1092,7 +1089,6 @@ void CLinuxRendererGLES::UnInit()
   glFinish();
   if (m_am9) m_am9->Clear();
   m_am9.reset();
-  m_am9Fallback = false;
 
   // YUV textures
   for (int i = 0; i < NUM_BUFFERS; ++i)
@@ -1215,270 +1211,70 @@ bool CLinuxRendererGLES::Render(unsigned int flags, int index)
   const auto& meta = slot.am9;
   const bool clocked=meta.pacedMVC && m_am9ClockIndex==index && m_am9ClockTick!=0;
   const float rawPhase=clocked?m_am9ClockPhase:meta.phase;
-  const float phase=meta.cut?rawPhase:AM9::FilmPhase(rawPhase,meta.filmSteps);
-  const bool endpoint=(clocked && rawPhase>=.999f) ||
-                      (meta.filmSteps && !meta.cut && phase>=.999f);
-  const float synthesis=(endpoint || meta.cut)?0.f:phase;
-  const uint64_t drawId=clocked?m_am9ClockTick:meta.outputId;
   if (meta.future && slot.videoBuffer && m_currentField == FIELD_FULL && m_format == AV_PIX_FMT_YUV420P)
   {
-    if (!m_am9) m_am9 = std::make_unique<AM9::GPU>();
-    if (m_am9->streamId!=meta.streamId)
+    if (!m_am9) m_am9 = std::make_unique<VideoProcessing::Renderer>();
+    auto frame=[](CVideoBuffer* buffer,uint64_t serial)
     {
-      m_am9->Clear();
-      m_am9->adaptive=true;
-      m_am9->warpScale=0;
-      m_am9->slowWindows=0;
-      m_am9->lean=true;
-      m_am9->projectionOnly=true;
-      m_am9->stereoRefine=meta.views==2 && !clocked && m_am9->lean &&
-                           access("/storage/.config/am9-no-stereo-refine",F_OK)!=0;
-      m_am9->temporal=access("/storage/.config/am9-hd-temporal",F_OK)==0;
-      m_am9->skipImport=access("/storage/.config/am9-dmabuf-no-egl",F_OK)==0;
-      m_am9->neuralMode=0;
-      m_am9->net.allowCompute=true;
-      m_am9->refinement=-1;
-      m_am9->streamId=meta.streamId;
-      m_am9->ceiling=meta.quality;
-      m_am9->start=0;
-      m_am9->lastId=0;
-      m_am9Fallback=false;
-    }
-    m_am9->precompute=!endpoint && !meta.cut && !meta.useAdla;
-    if(meta.cut)m_am9->historyEnd[0]=m_am9->historyEnd[1]=0;
-    // Exact results are published independently for each presentation time.
-    m_am9->adlaData=nullptr;
-    m_am9->adlaExact=meta.adla && meta.adla->exact;
-    const int aw=meta.adla?meta.adla->width:128;
-    m_am9->adlaWidth=aw;
-    if(!endpoint && (aw==128 || aw==192 || aw==256) && !m_am9Fallback && meta.useAdla && meta.adla && meta.adla->ready.load(std::memory_order_acquire) &&
-       meta.adla->data.size()==size_t(meta.views)*aw*aw*2)
-    {
-      const bool aligned=meta.adla->aligned.load(std::memory_order_acquire);
-      m_am9->adlaData=aligned?meta.adla->vectors.data():meta.adla->data.data();
-      m_am9->gridW=aligned?meta.adla->gridW:0;
-      m_am9->gridH=aligned?meta.adla->gridH:0;
-      m_am9->pan=meta.adla->pan;
-    }
-    auto frame = [](CVideoBuffer* buffer, uint64_t id)
-    {
-      AM9::GPU::Frame f;
+      KODI_VP_FRAME result{};
+      result.serial=serial;
+      result.buffer=buffer;
+      result.sync_cpu=[](void* ptr,uint32_t begin)
+      {
+        auto* b=static_cast<CVideoBuffer*>(ptr);
+        if(begin)b->SyncStart();else b->SyncEnd();
+      };
       uint8_t* planes[YuvImage::MAX_PLANES]{};
       int strides[YuvImage::MAX_PLANES]{};
       buffer->GetPlanes(planes);
       buffer->GetStrides(strides);
-      f.serial=id;
-      f.buffer=buffer;
-      f.sync=[](void* ptr,bool start)
+      const auto* dma=dynamic_cast<AM9::DmaBuffer*>(buffer);
+      for(int p=0;p<3;++p)
       {
-        auto* b=static_cast<CVideoBuffer*>(ptr);
-        if(start)b->SyncStart();else b->SyncEnd();
-      };
-      if(auto* dma=dynamic_cast<AM9::DmaBuffer*>(buffer))
-      {
-        f.fd=dma->fd;
-        for(int p=1;p<3;p++)f.offset[p]=static_cast<int>(planes[p]-planes[0]);
+        result.planes[p]={planes[p],strides[p],dma?dma->fd:-1,
+                         dma && planes[p] && planes[0] ? uint32_t(planes[p]-planes[0]) : 0u};
       }
-      std::copy_n(planes,3,f.plane);
-      std::copy_n(strides,3,f.stride);
-      return f;
+      return result;
     };
-    GLuint ids[3]{};
-    auto render = [&](int quality)
-    {
-      // Both eye passes sample the same packed YUV output with different UVs.
-      const auto view=meta.views==2 ? CServiceBroker::GetWinSystem()->GetGfxContext().GetStereoView()
-                                    : RenderStereoView::OFF;
-      const bool reuse=view==RenderStereoView::RIGHT && drawId &&
-                       m_am9->leftOutput==drawId;
-      m_am9->leftOutput=0;
-      if (reuse)
-      {
-        std::copy_n(m_am9->packedIds,3,ids);
-        ++m_am9->eyeReuse;
-        m_am9->adlaData=nullptr;
-        return true;
-      }
-      // At the end of an interval, present B unchanged. Never extrapolate
-      // an expired field or cross a scene cut while waiting for the next pair.
-      const auto first=endpoint?frame(meta.future.get(),meta.futureId):frame(slot.videoBuffer,meta.currentId);
-      // Only consecutive native endpoints may bypass Render. No retained
-      // decoder buffers. Clear() invalidates the cache with the textures.
-      const bool nativeFilm=meta.filmSteps && !meta.cut && synthesis==0.f &&
-                            !(clocked && m_am9ClockHeld);
-      const bool repeat=nativeFilm && first.serial && m_am9->filmSource==first.serial &&
-                        m_am9->Resident(first.serial) && m_am9->level==quality;
-      bool ok=true;
-      if(repeat)
-        std::copy_n(m_am9->filmIds,3,ids);
-      else
-        ok=m_am9->Render(first,frame(meta.future.get(),meta.futureId),
-                         slot.image.width,slot.image.height,meta.views,quality,synthesis,
-                         "/usr/share/kodi/am9/flownet.bin",ids);
-      m_am9->filmSource=ok && nativeFilm?first.serial:0;
-      if(m_am9->filmSource)std::copy_n(ids,3,m_am9->filmIds);
-      m_am9->adlaData=nullptr;
-      if (ok && view==RenderStereoView::LEFT)
-      {
-        std::copy_n(ids,3,m_am9->packedIds);
-        m_am9->leftOutput=drawId;
-      }
-      if (m_am9->prior && !m_am9->reportedPrior)
-      {
-        CLog::Log(LOGWARNING,"AM9 GLES pre-existing GL error {} before MEMC",m_am9->prior);
-        m_am9->reportedPrior=true;
-      }
-      // A skipped tick with a redrawn one is jitter, without it a missed refresh.
-      if(ok && drawId==m_am9->lastId)++m_am9->redrawn;
-      if (ok && drawId!=m_am9->lastId)
-      {
-        auto& g=*m_am9;
-        if(meta.useAdla && synthesis>.025f)
-        {
-          if(g.useExternal)++g.used;else ++g.missed;
-          if(g.useExternal && g.fieldAligned)++g.refined;
-          if(!g.reportedAdla && g.useExternal)
-          {
-            g.reportedAdla=true;
-            CLog::Log(LOGINFO,"AM9 RIFE ADLA first field rendered views={} width={} exact={} trajectory={} visibility=v4",meta.views,aw,g.externalExact,g.fieldAligned?"aligned-v2":g.stereoRefine && aw==192 && !g.externalExact?"stereo-v1":g.lean?"compact-v4":g.externalExact?"anchored-v2":aw==256?"guided-hd":"midpoint");
-          }
-        }
-        const bool discontinuity=drawId<g.lastId || drawId-g.lastId>30;
-        g.lastId=drawId;
-        const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        if (!g.start || discontinuity || now-g.last>0.5)
-        {
-          g.start=now;
-          g.windowId=drawId;
-          g.filmRepeats=0;
-          g.total=g.count=g.late=g.held=g.redrawn=0;
-          g.used=g.missed=g.refined=0;
-          g.maxGap=0;
-          CLog::Log(LOGINFO,"AM9 GLES ready level={} views={} {}x{} adaptive={} fine={}",quality,
-                    meta.views,slot.image.width,slot.image.height,g.adaptive,g.Depth());
-          if (quality==4)
-            CLog::Log(LOGINFO,"AM9 RIFE {}x{} exact={} compute={} {}",
-                      g.net.W,g.net.H,g.precise,g.net.compute.id!=0,g.net.compute.reason);
-        }
-        else
-        {
-          const double gap=(now-g.last)*1000.0;
-          g.maxGap=std::max(g.maxGap,gap);
-          if (gap>25.0) ++g.late;
-          ++g.total;
-          if(repeat)++g.filmRepeats;
-          if (synthesis>0.025f) ++g.count;
-          if (clocked && m_am9ClockHeld) ++g.held;
-          if (now-g.start>=5.0 ||
-              (quality==4 && g.adaptive && now-g.start>=2.0 &&
-               g.total<(now-g.start)*double(meta.targetFps)*.40 &&
-               drawId-g.windowId>g.total*1.5))
-          {
-            const double seconds=now-g.start;
-            const double display=CServiceBroker::GetWinSystem()->GetGfxContext().GetFPS();
-            const auto produced=drawId-g.windowId;
-            CLog::Log(LOGINFO,"AM9 GLES level={} submitted/s={:.2f} interpolated/s={:.2f} gaps>25ms={} maxGap={:.1f}ms generated/s={:.2f} skipped={} display={:.3f}",
-                      quality,g.total/seconds,g.count/seconds,g.late,g.maxGap,
-                      double(produced)/seconds,produced>g.total?produced-g.total:0,display);
-            if(meta.filmSteps)
-              CLog::Log(LOGINFO,"AM9 GLES 2x-repeat cached/s={:.2f} display={:.3f}",
-                        g.filmRepeats/seconds,display);
-            g.filmRepeats=0;
-            if(clocked)
-              CLog::Log(LOGINFO,"AM9 GLES MVC display-clock held={} redrawn={} raster={}x{} pair={}",
-                        g.held,g.redrawn,g.WarpExtent(g.width,2*g.views),g.WarpExtent(g.height,2),meta.outputId);
-            if(meta.useAdla)
-            {
-              CLog::Log(LOGINFO,"AM9 RIFE ADLA interpolated={} aligned={} fallbackFast={} historyPairs={} eyeReuse={}",g.used,g.refined,g.missed,g.historyPairs,g.eyeReuse);
-              if(g.dma.imported || g.dma.copied)
-                CLog::Log(LOGINFO,"AM9 GLES DMA-BUF imported={} uploaded={} noSlot={} disabled={} reused={} retry={}",
-                          g.dma.imported,g.dma.copied,g.dma.fallback,g.dma.disabled || g.skipImport,g.dma.reused,g.dma.reuseFailed);
-              auto& t=g.times.samples;
-              CLog::Log(LOGINFO,"AM9 GLES profile upload/motion/warp CPUms={:.2f}/{:.2f}/{:.2f} GPUms={:.2f}/{:.2f}/{:.2f} samples={}/{}/{} timer={} compact={} projection={}",
-                        t[0].CPU(),t[1].CPU(),t[2].CPU(),t[0].GPUms(),t[1].GPUms(),t[2].GPUms(),
-                        t[0].valid,t[1].valid,t[2].valid,g.times.supported,g.lean,g.projectionOnly);
-              for(auto& sample:t)sample.Reset();
-              if(g.stereoRefine && g.used>g.missed*4 && g.total/seconds<.95*meta.targetFps)
-              {
-                g.stereoRefine=false;
-                CLog::Log(LOGINFO,"AM9 GLES stereo refinement disabled for cadence");
-              }
-              if(g.lean && !g.projectionOnly && g.used>g.missed*4 &&
-                 AM9::GPU::NextLevel(2,meta.targetFps,display,seconds,produced,g.total)==1)
-              {
-                g.projectionOnly=true;
-                CLog::Log(LOGINFO,"AM9 GLES reducing refinement, retaining ADLA trajectories");
-              }
-              g.used=g.missed=g.refined=0;
-            }
-            // Keep the source/NPU quality unchanged. Reduce only the stereo
-            // warp raster when sustained skips prove the output is overloaded.
-            if(meta.views==2 && seconds>=5.0 && display>=meta.targetFps*.97 &&
-               g.total/seconds<.90*meta.targetFps && produced>g.total*1.10)
-            {
-              if(++g.slowWindows>=2 && g.ReduceStereoWarp())
-              {
-                g.slowWindows=0;
-                CLog::Log(LOGWARNING,"AM9 GLES stereo warp {}x{} source={}x{}",
-                          g.WarpExtent(g.width,2*g.views),g.WarpExtent(g.height,2),g.width,g.height);
-              }
-            }
-            else g.slowWindows=0;
-            const int nextLevel=AM9::GPU::NextLevel(quality,meta.targetFps,display,seconds,produced,g.total);
-            const bool overload=nextLevel<quality && g.adaptive;
-            if (overload && !(quality==4 && nextLevel==1) && g.Reduce())
-            {
-              CLog::Log(LOGWARNING,"AM9 GLES reduced work level={} fine={} RIFE mode={}",
-                        quality,g.Depth(),g.neuralMode);
-            }
-            else if (overload)
-            {
-              g.refinement=0;
-              g.ceiling=nextLevel;
-              CLog::Log(LOGWARNING,"AM9 GLES cadence fallback {} -> {} requested={}",quality,nextLevel,meta.quality);
-            }
-            g.windowId=drawId;
-            g.start=now;
-            g.total=g.count=g.late=g.held=g.redrawn=0;
-            g.maxGap=0;
-          }
-        }
-        g.last=now;
-      }
-      return ok;
+    KODI_VP_RENDER_REQUEST request{};
+    request.pair.current=frame(slot.videoBuffer,meta.currentId);
+    request.pair.future=frame(meta.future.get(),meta.futureId);
+    request.pair.format=KODI_VP_I420;
+    request.pair.width=slot.image.width;
+    request.pair.height=slot.image.height;
+    request.pair.views=meta.views;
+    request.pair.layout=meta.views==2?KODI_VP_LAYOUT_SBS:KODI_VP_LAYOUT_MONO;
+    request.pair.presentation_layout=meta.views==2?
+        (meta.topBottom?KODI_VP_LAYOUT_TB:KODI_VP_LAYOUT_SBS):KODI_VP_LAYOUT_MONO;
+    request.pair.quality=meta.quality;
+    request.pair.flags=(clocked?KODI_VP_DISPLAY_CLOCKED:0u) |
+                       (m_am9ClockHeld && clocked?KODI_VP_HELD:0u) |
+                       (meta.cut?KODI_VP_SCENE_CUT:0u) |
+                       (meta.usePrepared?KODI_VP_PREPARED:0u) |
+                       (meta.swapEyes?KODI_VP_SWAP_EYES:0u);
+    request.stream_id=meta.streamId;
+    request.output_id=meta.outputId;
+    request.presentation_id=clocked?m_am9ClockTick:meta.outputId;
+    request.target_fps=meta.targetFps;
+    auto& gfx=CServiceBroker::GetWinSystem()->GetGfxContext();
+    request.display_fps=[]() -> double {
+      return CServiceBroker::GetWinSystem()->GetGfxContext().GetFPS();
     };
-    if (!m_am9->failed)
-    {
-      const int effective=(m_am9Fallback || meta.useAdla || (clocked && meta.quality==4))
-                          ? 1 : std::min(meta.quality,m_am9->ceiling);
-      restore.active=render(effective);
-      if (!restore.active && effective==4 && m_am9->net.compute.id)
-      {
-        CLog::Log(LOGWARNING,"AM9 RIFE compute failed, retrying fragment path: {}",m_am9->error);
-        m_am9->Clear();
-        m_am9->net.allowCompute=false;
-        restore.active=render(effective);
-      }
-      if (!restore.active && (effective==4 || (meta.useAdla && !m_am9Fallback)))
-      {
-        CLog::Log(LOGWARNING,"AM9 RIFE unavailable, using Fast GLES: {}",m_am9->error);
-        m_am9Fallback=true;
-        m_am9->Clear();
-        restore.active=render(1);
-      }
-      if (!restore.active)
-      {
-        CLog::Log(LOGERROR,"AM9 GLES failed, repeating source frames: {}",m_am9->error);
-        m_am9->failed=true;
-      }
-    }
+    request.phase=rawPhase;
+    request.film_steps=meta.filmSteps;
+    const auto view=meta.views==2?gfx.GetStereoView():RenderStereoView::OFF;
+    request.eye=view==RenderStereoView::LEFT?KODI_VP_LEFT:
+                view==RenderStereoView::RIGHT?KODI_VP_RIGHT:KODI_VP_MONO;
+    request.prepared_field=meta.prepared?meta.prepared->handle:nullptr;
+    KODI_VP_TEXTURES textures{};
+    restore.active=m_am9->Render(request,textures) && textures.layout==request.pair.layout;
     if (restore.active)
     {
       CalculateTextureSourceRects(index,3);
       for (int p=0; p<3; ++p)
       {
         restore.previous[p]=restore.planes[p].id;
-        restore.planes[p].id=ids[p];
+        restore.planes[p].id=textures.ids[p];
       }
     }
   }

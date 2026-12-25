@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
-#include "AM9Motion.h"
+#include "AM9Flow.h"
 #include <memory>
 #if defined(__ARM_NEON)
 #include <arm_neon.h>

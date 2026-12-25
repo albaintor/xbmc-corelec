@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "AM9Align.h"
-#include "utils/log.h"
+#include "AM9ModuleLog.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -139,7 +139,7 @@ class Adla
       }
       if(completed+skipped>=120)
       {
-        CLog::Log(LOGINFO,"AM9 RIFE align avgMs={:.2f} maxMs={:.2f} late={}",
+        ModuleLog(KODI_VP_INFO,"AM9 RIFE align avgMs={:.2f} maxMs={:.2f} late={}",
                   completed?sum/completed:0.,longest,skipped);
         completed=skipped=0;
         sum=longest=0;
@@ -156,7 +156,7 @@ class Adla
     if(!ctx)
     {
       healthy=false;
-      CLog::Log(LOGERROR,"AM9 RIFE ADLA initialization failed, using Fast");
+      ModuleLog(KODI_VP_ERROR,"AM9 RIFE ADLA initialization failed, using Fast");
       if(lib)dlclose(lib);
       return;
     }
@@ -192,7 +192,7 @@ class Adla
         if(err)
         {
           healthy=false;
-          CLog::Log(LOGERROR,"AM9 RIFE ADLA error={} using Fast",err);
+          ModuleLog(KODI_VP_ERROR,"AM9 RIFE ADLA error={} using Fast",err);
           break;
         }
         if(job.inputs<job.eyes)
@@ -212,7 +212,7 @@ class Adla
         }
         sum+=std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
         if(++completed==1 || completed%120==0)
-          CLog::Log(LOGINFO,"AM9 RIFE ADLA completed={} views={} {}x{} exact={} avg={:.2f}ms inputs={} panEyes={}",
+          ModuleLog(KODI_VP_INFO,"AM9 RIFE ADLA completed={} views={} {}x{} exact={} avg={:.2f}ms inputs={} panEyes={}",
                     completed,job.eyes,W,H,exact,sum/completed,job.inputs,panEyes);
       }
       if(!healthy)break;
@@ -346,7 +346,7 @@ public:
     prepMs+=std::chrono::duration<double,std::milli>(Clock::now()-prepStart).count();
     if(++prepared==120)
     {
-      CLog::Log(LOGINFO,"AM9 RIFE prepare inputs={} avgMs={:.2f}",job.inputs,prepMs/120.0);
+      ModuleLog(KODI_VP_INFO,"AM9 RIFE prepare inputs={} avgMs={:.2f}",job.inputs,prepMs/120.0);
       prepMs=0;
       prepared=0;
     }

@@ -27,7 +27,7 @@ extern "C" {
 }
 
 class CRenderSystemGLES;
-namespace AM9 { struct GPU; }
+namespace VideoProcessing { class Renderer; }
 
 class CTexture;
 namespace Shaders
@@ -187,8 +187,7 @@ protected:
     unsigned pixpertex_y{0};
   };
 
-  std::unique_ptr<AM9::GPU> m_am9;
-  bool m_am9Fallback{};
+  std::unique_ptr<VideoProcessing::Renderer> m_am9;
   int m_am9ClockIndex{-1};
   float m_am9ClockPhase{};
   uint64_t m_am9ClockTick{};

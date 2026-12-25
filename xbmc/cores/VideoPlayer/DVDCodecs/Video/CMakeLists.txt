@@ -11,7 +11,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/edge264/src/edge264mvc.c)
     SKIP_PRECOMPILE_HEADERS ON SKIP_UNITY_BUILD_INCLUSION ON)
 endif()
 
-set(HEADERS AM9Align.h AM9Codec.h AM9Cadence.h AM9MVC.h AM9Motion.h
+set(HEADERS AM9Codec.h AM9Cadence.h AM9MVC.h AM9Motion.h
             AddonVideoCodec.h
             DVDVideoCodec.h
             DVDVideoCodecFFmpeg.h

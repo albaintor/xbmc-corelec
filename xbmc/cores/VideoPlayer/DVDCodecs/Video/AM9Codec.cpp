@@ -3,7 +3,7 @@
 #include "AM9Cadence.h"
 #include "AM9MVC.h"
 #include "AM9Motion.h"
-#include "AM9Adla.h"
+#include "../../VideoProcessing/VideoProcessingPrepare.h"
 #include "AM9Dma.h"
 #include "DVDVideoCodecFFmpeg.h"
 #include "DVDVideoCodecAmlogic.h"
@@ -57,8 +57,8 @@ class Codec final : public CDVDVideoCodec
   double nextMVC{DVD_NOPTS_VALUE};
   MVC stereo;
   AM9FrameInfo pair;
-  std::unique_ptr<Adla> adla;
-  std::vector<std::shared_ptr<AdlaFlow>> fields;
+  std::unique_ptr<VideoProcessing::Prepare> prepare;
+  std::vector<std::shared_ptr<VideoProcessing::PreparedField>> fields;
   inline static std::atomic<uint64_t> serial{1};
   inline static std::atomic<int> cadenceProblem{};
   uint64_t currentId{}, streamId{serial.fetch_add(1)}, outputId{};
@@ -418,33 +418,12 @@ public:
     if (eyes==2)
       CLog::Log(LOGINFO,"AM9 MEMC 3D source={} packing={} output={}",h.stereo_mode,
                 mvc?(AnnexMVC(h)?"AnnexB":"avcC"):(tab?"TAB":"SBS"),topBottom?"TAB":"SBS");
-    adla.reset();
+    prepare.reset();
     dmaEnabled=access("/storage/.config/am9-disable-dmabuf",F_OK)!=0;
     dmaCount=0;
-    if (level==4)
-    {
-      int mode=0;
-      const bool device=access("/dev/adla0",R_OK|W_OK)==0;
-      const bool library=access("/usr/lib/librife-adla.so",R_OK)==0;
-      const auto available=[](const char* directory)
-      {
-        for(int i=0;i<4;++i)
-        {
-          const auto file=std::string("/usr/share/am9/rife/")+directory+"if"+std::to_string(i)+".adla";
-          if(access(file.c_str(),R_OK)!=0) return false;
-        }
-        return true;
-      };
-      const bool disabled=access("/storage/.config/am9-disable-adla",F_OK)==0;
-      if (device && library && !disabled)
-      {
-        mode=AdlaMode(eyes,fps,available("ultimate/"),available("hd/"));
-        if (mode || available("")) adla=std::make_unique<Adla>(mode);
-      }
-      if (!adla)
-        CLog::Log(LOGINFO,"AM9 ADLA unavailable deviceRW={} library={} disabled={}",device,library,disabled);
-      CLog::Log(LOGINFO,"AM9 RIFE backend={} mode={}",adla?"ADLA + GLES":"GLES",mode);
-    }
+    prepare=std::make_unique<VideoProcessing::Prepare>(KODI_VP_STREAM_INFO{
+      static_cast<uint32_t>(level),static_cast<uint32_t>(eyes),fps});
+    if(!prepare->Valid())prepare.reset();
     CLog::Log(LOGINFO,"AM9 VPU selection {}x{} codec={} profile={} mvc={} amcodec={} forcedSW={} retry={} even={}",
               h.width,h.height,int(h.codec),int(h.profile),mvc,
               settings->GetBool(CSettings::SETTING_VIDEOPLAYER_USEAMCODEC),forced,retrySoftware,even);
@@ -633,8 +612,8 @@ public:
       return VC_PICTURE;
     }
     if (!lead.Prime(nextPicture,*out)) return VC_NONE;
-    CLog::Log(LOGINFO,"AM9 MEMC MVC primed pairs={} spanMs={:.1f} asyncADLA={}",
-              lead.Size()+1,(nextPicture.pts-out->pts)/1000.0,bool(adla));
+    CLog::Log(LOGINFO,"AM9 MEMC MVC primed pairs={} spanMs={:.1f} asyncProcessor={}",
+              lead.Size()+1,(nextPicture.pts-out->pts)/1000.0,bool(prepare));
     return VC_PICTURE;
   }
 
@@ -723,7 +702,7 @@ public:
       const auto prepStart=std::chrono::steady_clock::now();
       const bool cached=cutSampleId==currentId && !cutSamples.empty();
       const bool duplicate=a.am9.duplicateView && b.am9.duplicateView;
-      const bool readA=!cached || (adla && !adla->Reuses(currentId,duplicate && eyes==2?1:eyes));
+      const bool readA=!cached || (prepare && !prepare->Reuses(currentId,duplicate && eyes==2?1:eyes));
       if(readA) a.videoBuffer->SyncStart();
       b.videoBuffer->SyncStart();
       const auto begin=std::chrono::steady_clock::now();
@@ -746,11 +725,36 @@ public:
       cut=delta>int(samples)*52;
       pair.futureId=serial.fetch_add(1);
       cutSampleId=pair.futureId;
-      pair.useAdla=bool(adla);
+      pair.usePrepared=bool(prepare);
       if(ClockedMVC())next=a.pts;
-      if(adla && !cut)
-        fields=adla->Submit(left,right,a.iWidth,a.iHeight,eyes,next,interval,a.pts,b.pts,currentId,pair.futureId,
-                            duplicate,ClockedMVC());
+      if(prepare && !cut)
+      {
+        auto frame=[](const Image& image,uint64_t serial)
+        {
+          KODI_VP_FRAME result{};
+          result.serial=serial;
+          for(int p=0;p<3;++p)
+            result.planes[p]={image.plane[p],image.stride[p],-1,0};
+          return result;
+        };
+        KODI_VP_PREPARE_REQUEST request{};
+        request.pair.current=frame(left,currentId);
+        request.pair.future=frame(right,pair.futureId);
+        request.pair.format=KODI_VP_I420;
+        request.pair.width=a.iWidth;
+        request.pair.height=a.iHeight;
+        request.pair.views=eyes;
+        request.pair.layout=eyes==2?KODI_VP_LAYOUT_SBS:KODI_VP_LAYOUT_MONO;
+        request.pair.presentation_layout=eyes==2?(topBottom?KODI_VP_LAYOUT_TB:KODI_VP_LAYOUT_SBS):KODI_VP_LAYOUT_MONO;
+        request.pair.quality=level;
+        request.pair.flags=(duplicate?KODI_VP_DUPLICATE_VIEW:0u) |
+                           (ClockedMVC()?KODI_VP_DISPLAY_CLOCKED:0u);
+        request.next_pts_us=next;
+        request.interval_us=interval;
+        request.start_pts_us=a.pts;
+        request.end_pts_us=b.pts;
+        fields=prepare->Submit(request);
+      }
       const auto done=std::chrono::steady_clock::now();
       b.videoBuffer->SyncEnd();
       if(readA) a.videoBuffer->SyncEnd();
@@ -782,7 +786,7 @@ public:
       out->iDuration=out->am9.pairDuration;
       out->pts=a.pts;
       out->dts=DVD_NOPTS_VALUE;
-      if(!cut && !fields.empty())out->am9.adla=fields.front();
+      if(!cut && !fields.empty())out->am9.prepared=fields.front();
       if(outputId<=2)
         CLog::Log(LOGINFO,"AM9 MEMC MVC pair={} pts={:.0f} delta={:.0f} cut={} target={:.3f}",
                   outputId,out->pts,out->iDuration,cut,out->am9.targetFps);
@@ -804,7 +808,7 @@ public:
       for(const auto& field:fields)
         if(!field->exact || field->phase==out->am9.phase)
         {
-          out->am9.adla=field;
+          out->am9.prepared=field;
           break;
         }
     out->pts=next;
@@ -839,6 +843,7 @@ std::unique_ptr<CDVDVideoCodec> Create(CProcessInfo& info, CDVDStreamInfo& h, CD
               CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt("videoplayer.am9memc3d"));
     return {};
   }
+  if (!VideoProcessing::Api()) return {};
   auto decoder=std::make_unique<Codec>(info);
   if (decoder->Open(h,options)) return decoder;
   CLog::Log(LOGWARNING,"AM9 MEMC open failed stereo='{}' tag={:08x}",h.stereo_mode,unsigned(h.codec_tag));
