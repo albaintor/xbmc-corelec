@@ -72,8 +72,12 @@ std::unique_ptr<CDVDVideoCodec> CDVDFactoryCodec::CreateVideoCodec(CDVDStreamInf
   }
 
 #if defined(HAS_LIBAMCODEC)
-  if (auto processor = AM9::Create(processInfo, hint, options))
-    return processor;
+  // Thumbnails and stream details decode in software: no processing there
+  if (!(hint.codecOptions & CODEC_FORCE_SOFTWARE))
+  {
+    if (auto processor = AM9::Create(processInfo, hint, options))
+      return processor;
+  }
 #endif
 
   // platform specific video decoders

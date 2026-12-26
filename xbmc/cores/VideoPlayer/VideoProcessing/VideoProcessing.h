@@ -5,6 +5,7 @@
 
 #include "ServiceBroker.h"
 #include "addons/AddonManager.h"
+#include "addons/AddonVersion.h"
 #include "addons/IAddon.h"
 #include "addons/addoninfo/AddonType.h"
 #include "settings/Settings.h"
@@ -28,16 +29,27 @@ inline std::shared_ptr<Module> Select(KODI_VP_STREAM_INFO& stream, KODI_VP_CONFI
   if(!selected.empty())
   {
     if(!mgr.GetAddon(selected,addon,ADDON::AddonType::VIDEOPROCESSOR,
-                     ADDON::OnlyEnabled::CHOICE_YES))return {};
+                     ADDON::OnlyEnabled::CHOICE_YES))
+    {
+      CLog::Log(LOGWARNING,"Video processing: {} is missing or disabled",selected);
+      return {};
+    }
   }
   else
   {
     ADDON::VECADDONS candidates;
     mgr.GetAddons(candidates,ADDON::AddonType::VIDEOPROCESSOR);
+    if(candidates.size()>1)
+      CLog::Log(LOGWARNING,"Video processing: select one of the {} enabled add-ons",candidates.size());
     if(candidates.size()!=1)return {};
     addon=candidates.front();
   }
-  if(!mgr.IsCompatible(addon))return {};
+  if(!mgr.IsCompatible(addon))
+  {
+    CLog::Log(LOGWARNING,"Video processing: {} {} does not match this version",addon->ID(),
+              addon->Version().asString());
+    return {};
+  }
   const KODI_VP_HOST host{KODI_VP_ABI_VERSION,sizeof(KODI_VP_HOST),
     [](uint32_t level,const char* message) {
       CLog::Log(level==KODI_VP_ERROR?LOGERROR:
@@ -45,7 +57,11 @@ inline std::shared_ptr<Module> Select(KODI_VP_STREAM_INFO& stream, KODI_VP_CONFI
     }};
   const auto path=CSpecialProtocol::TranslatePath(addon->LibPath());
   auto module=Registry::Open(addon->ID(),path,host);
-  if(!module)return {};
+  if(!module)
+  {
+    CLog::Log(LOGERROR,"Video processing: {} not loaded from {}",addon->ID(),path);
+    return {};
+  }
   const KODI_VP_SETTINGS settings{addon.get(), [](void* context,const char* key,int32_t fallback) -> int32_t {
     int value=fallback;
     static_cast<ADDON::IAddon*>(context)->GetSettingInt(key,value);

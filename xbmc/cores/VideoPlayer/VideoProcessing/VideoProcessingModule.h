@@ -25,7 +25,12 @@ public:
     if (m_api) return false;
 #if defined(__linux__)
     m_handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    if (!m_handle) return false;
+    if (!m_handle)
+    {
+      const char* reason = dlerror();
+      host.log(KODI_VP_ERROR, reason ? reason : "Video processor: library not loaded");
+      return false;
+    }
     auto query = reinterpret_cast<KODI_VP_QUERY>(dlsym(m_handle, KODI_VP_QUERY_SYMBOL));
     const auto* api = query ? query(&host) : nullptr;
     if (api && api->version == KODI_VP_ABI_VERSION && api->size >= sizeof(KODI_VP_API) &&
@@ -36,6 +41,7 @@ public:
       m_api = api;
       return true;
     }
+    host.log(KODI_VP_ERROR, "Video processor: incompatible library interface");
     Close();
 #endif
     return false;
