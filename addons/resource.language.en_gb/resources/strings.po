@@ -26264,3 +26264,9 @@ msgstr ""
 msgctxt "#40804"
 msgid "{0:.1f} dB"
 msgstr ""
+
+#. Name of the add-ons that process decoded video, and label of the setting that selects one
+#: xbmc/addons/addoninfo/AddonInfo.cpp
+msgctxt "#40870"
+msgid "Video processing"
+msgstr ""
