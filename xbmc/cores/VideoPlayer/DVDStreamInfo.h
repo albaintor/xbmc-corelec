@@ -20,6 +20,9 @@ extern "C"
 #define CODEC_FORCE_SOFTWARE 0x01
 #define CODEC_ALLOW_FALLBACK 0x02
 
+//! \brief Do not put a video processing add-on behind the decoder.
+#define CODEC_UNPROCESSED 0x10
+
 class CDemuxStream;
 struct DemuxCryptoSession;
 
