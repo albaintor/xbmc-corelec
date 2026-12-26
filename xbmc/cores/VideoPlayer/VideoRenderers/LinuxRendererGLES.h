@@ -27,6 +27,7 @@ extern "C" {
 }
 
 class CRenderSystemGLES;
+namespace VideoProcessing { class Renderer; }
 
 class CTexture;
 namespace Shaders
@@ -78,6 +79,13 @@ public:
   void Update() override;
   CRenderInfo GetRenderInfo() override;
   bool ConfigChanged(const VideoPicture& picture) override;
+  void SetProcessingPresentation(int index,float phase,uint64_t tick,bool held) override
+  {
+    m_processingClockIndex=index;
+    m_processingClockPhase=phase;
+    m_processingClockTick=tick;
+    m_processingClockHeld=held;
+  }
 
   // Feature support
   bool SupportsMultiPassRendering() override;
@@ -179,12 +187,18 @@ protected:
     unsigned pixpertex_y{0};
   };
 
+  std::unique_ptr<VideoProcessing::Renderer> m_processing;
+  int m_processingClockIndex{-1};
+  float m_processingClockPhase{};
+  uint64_t m_processingClockTick{};
+  bool m_processingClockHeld{};
   struct CPictureBuffer
   {
     CYuvPlane fields[MAX_FIELDS][YuvImage::MAX_PLANES];
     YuvImage image;
 
     CVideoBuffer *videoBuffer{nullptr};
+    VideoProcessingFrameInfo processing;
     bool loaded{false};
 
     AVColorPrimaries m_srcPrimaries;

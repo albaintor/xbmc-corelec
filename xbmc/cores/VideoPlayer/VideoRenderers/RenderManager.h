@@ -8,9 +8,11 @@
 
 #pragma once
 
+#include "windowing/WinSystem.h"
 #include "DVDClock.h"
 #include "DebugRenderer.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodec.h"
+#include "cores/VideoPlayer/VideoProcessing/PresentationClock.h"
 #include "cores/VideoPlayer/VideoRenderers/BaseRenderer.h"
 #include "cores/VideoPlayer/VideoRenderers/OverlayRenderer.h"
 #include "cores/VideoSettings.h"
@@ -171,6 +173,7 @@ protected:
 
   void PrepareNextStep();
   void PrepareNextRender();
+  bool PrepareTemporalFrame();
   bool IsPresenting();
   bool IsGuiLayer();
 
@@ -220,6 +223,10 @@ protected:
   mutable CCriticalSection m_statelock;
   CCriticalSection m_presentlock;
   CCriticalSection m_datalock;
+  std::atomic_bool m_processingGles{false};
+  std::atomic_bool m_processingClocked{false};
+  std::atomic_bool m_processingResignal{false};
+  VideoStereoOutput m_processingOutput{VideoStereoOutput::Off};
   std::atomic_bool m_bTriggerUpdateResolution{false};
   bool m_bRenderGUI = true;
   bool m_renderedDebugOverlay = false;
@@ -274,12 +281,17 @@ protected:
 
   int m_QueueSize = 2;
   int m_QueueSkip = 0;
+  VideoProcessing::PresentationClock m_temporalClock;
+  unsigned m_temporalPresents{}, m_temporalDrops{}, m_temporalSolo{};
+  double m_temporalAge{}, m_temporalMaxAge{}, m_temporalAhead{};
 
   struct SPresent
   {
     double         pts;
     EFIELDSYNC     presentfield;
     EPRESENTMETHOD presentmethod;
+    double processingFps{}, processingDuration{};
+    uint64_t processingStream{};
   } m_Queue[NUM_BUFFERS]{};
 
   std::deque<int> m_free;

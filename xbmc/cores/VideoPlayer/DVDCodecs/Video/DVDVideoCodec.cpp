@@ -26,6 +26,7 @@ VideoPicture::~VideoPicture()
 
 void VideoPicture::Reset()
 {
+  processing = {};
   if (videoBuffer)
     videoBuffer->Release();
   videoBuffer = nullptr;
