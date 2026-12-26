@@ -8,11 +8,13 @@
 
 #pragma once
 
+#include "AMLCodec.h"
 #include "AMLFrameMetadata.h"
 #include "DVDVideoCodec.h"
 #include "DVDStreamInfo.h"
 #include "threads/CriticalSection.h"
 #include "cores/VideoPlayer/Buffers/VideoBuffer.h"
+#include "cores/VideoPlayer/Buffers/VideoBufferDRMPRIME.h"
 #include "utils/BitstreamConverter.h"
 #include "utils/HevcMultiviewRewriter.h"
 #include "utils/MVCFrameNumRewriter.h"
@@ -31,10 +33,23 @@ class CBitstreamConverter;
 
 class CDVDVideoCodecAmlogic;
 
-class CAMLVideoBuffer : public CVideoBuffer
+/*!
+ * \brief A frame of the decoder, for the video layer.
+ *
+ * A video processing add-on gets it as DRM PRIME. It is converted when that is asked for, and does
+ * not need the decoder any more once it was handed over.
+ */
+class CAMLVideoBuffer : public CVideoBufferDRMPRIME
 {
 public:
-  CAMLVideoBuffer(int id) : CVideoBuffer(id) {};
+  CAMLVideoBuffer(int id) : CVideoBufferDRMPRIME(id) { m_pixFormat = AV_PIX_FMT_NONE; }
+  ~CAMLVideoBuffer() override { ReleasePicture(); }
+
+  AVDRMFrameDescriptor* GetDescriptor() const override { return &m_descriptor; }
+  bool AcquireDescriptor() override;
+  void SyncEnd() override;
+  void ReleasePicture();
+
   void Set(CDVDVideoCodecAmlogic *codec, std::shared_ptr<CAMLCodec> amlcodec, uint64_t omxPts, int amlDuration, uint32_t bufferIndex,
            bool progressive, uint32_t metadataToken, AMLFrameMetadataPtr metadata, float sdrWhite,
            float sdrGamma)
@@ -61,6 +76,15 @@ public:
   AMLFrameMetadataPtr m_metadata;
   float m_sdrWhite{0.0f};
   float m_sdrGamma{0.0f};
+
+  bool m_convertible{false}; //!< its picture parameters are set, and describe the memory
+
+private:
+  bool Convert();
+
+  AMLPicture m_amlPicture;
+  std::weak_ptr<CAMLCodec> m_converter; //!< of the picture, which it gets back
+  mutable AVDRMFrameDescriptor m_descriptor{};
 };
 
 class CAMLVideoBufferPool : public IVideoBufferPool
@@ -101,6 +125,7 @@ protected:
   void            Close(void);
   void            FrameRateTracking(uint8_t *pData, int iSize, double dts, double pts);
   void PlayHevcBaseView();
+  void SetConvertible();
   //void            RemoveInfo(CDVDAmlogicInfo* info);
 
   std::shared_ptr<CAMLCodec> m_Codec;
@@ -112,6 +137,7 @@ protected:
   CDVDStreamInfo  m_hints;
   float           m_sdrWhite{0.0f};
   float           m_sdrGamma{0.0f};
+  bool m_convertible{false}; //!< pictures can go to a video processing add-on
   double          m_framerate;
   int             m_video_rate;
   float           m_aspect_ratio;

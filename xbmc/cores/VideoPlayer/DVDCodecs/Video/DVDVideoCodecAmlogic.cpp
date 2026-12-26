@@ -12,6 +12,7 @@
 #include "DVDCodecs/DVDFactoryCodec.h"
 #include "DVDVideoCodecAmlogic.h"
 #include "cores/VideoPlayer/Interface/TimingConstants.h"
+#include "cores/VideoPlayer/VideoRenderers/HwDecRender/RendererVideoProcessorGLES.h"
 #include "DVDStreamInfo.h"
 #include "cores/VideoPlayer/DVDDemuxers/DemuxDualLayer.h"
 #include "AMLCodec.h"
@@ -25,6 +26,9 @@
 #include "threads/Thread.h"
 #include "windowing/WinSystem.h"
 #include "windowing/amlogic/WinSystemAmlogic.h"
+
+#include <drm_fourcc.h>
+#include <unistd.h>
 
 extern "C"
 {
@@ -65,7 +69,81 @@ void CAMLVideoBufferPool::Return(int id)
     m_videoBuffers[id]->m_amlCodec->ReleaseFrame(m_videoBuffers[id]->m_bufferIndex, true);
     m_videoBuffers[id]->m_amlCodec = nullptr;
   }
+  m_videoBuffers[id]->ReleasePicture();
   m_freeBuffers.push_back(id);
+}
+
+/***************************************************************************/
+
+bool CAMLVideoBuffer::AcquireDescriptor()
+{
+  if (!IsValid() && m_convertible)
+    m_convertible = m_amlCodec && Convert();
+  return IsValid();
+}
+
+bool CAMLVideoBuffer::Convert()
+{
+  // Whether the GPU takes 16 bit planes only shows with the first such picture
+  static std::atomic<bool> eightBit{false};
+
+  m_amlPicture = {};
+  m_amlPicture.index = m_bufferIndex;
+  m_amlPicture.flags = eightBit ? AML_PICTURE_8_BIT : 0;
+  if (!m_amlCodec->GetPicture(m_amlPicture))
+    return false;
+  m_converter = m_amlCodec;
+
+  m_descriptor.nb_objects = 1;
+  m_descriptor.objects[0].fd = m_amlPicture.fd;
+  m_descriptor.objects[0].format_modifier = DRM_FORMAT_MOD_LINEAR;
+  m_descriptor.nb_layers = 1;
+  AVDRMLayerDescriptor& layer = m_descriptor.layers[0];
+  layer.format = m_amlPicture.format;
+  layer.nb_planes = layer.format == DRM_FORMAT_YUV420 ? 3 : 2;
+  for (int i = 0; i < layer.nb_planes; ++i)
+    layer.planes[i] = {0, static_cast<ptrdiff_t>(m_amlPicture.offset[i]),
+                       static_cast<ptrdiff_t>(m_amlPicture.pitch[i])};
+
+  // The stream can be cropped, but not larger than what was decoded
+  if (GetWidth() > m_amlPicture.width || GetHeight() > m_amlPicture.height)
+  {
+    CLog::Log(LOGWARNING, "CAMLVideoBuffer: {}x{} was decoded for a picture of {}x{}",
+              m_amlPicture.width, m_amlPicture.height, GetWidth(), GetHeight());
+    ReleasePicture();
+    return false;
+  }
+
+  if (layer.format == DRM_FORMAT_P010 && !CRendererVideoProcessorGLES::CanImport(*this))
+  {
+    CLog::Log(LOGWARNING, "CAMLVideoBuffer: the GPU does not import P010, using 8 bit");
+    ReleasePicture();
+    return !eightBit.exchange(true) && Convert();
+  }
+  return true;
+}
+
+void CAMLVideoBuffer::SyncEnd()
+{
+  // An add-on took the picture, which has its own memory: the decoder gets the frame back, as a
+  // dropped one because the video layer does not show it
+  if (IsValid() && m_amlCodec)
+  {
+    m_amlCodec->ReleaseFrame(m_bufferIndex, true);
+    m_amlCodec = nullptr;
+  }
+}
+
+void CAMLVideoBuffer::ReleasePicture()
+{
+  if (!IsValid())
+    return;
+
+  close(m_amlPicture.fd);
+  if (const auto converter = m_converter.lock())
+    converter->ReleasePicture(m_amlPicture.id);
+  m_converter.reset();
+  m_descriptor = {};
 }
 
 /***************************************************************************/
@@ -464,6 +542,8 @@ bool CDVDVideoCodecAmlogic::Open(CDVDStreamInfo &hints, CDVDCodecOptions &option
     m_sdrWhite = output.sdrWhite;
     m_sdrGamma = output.sdrGamma;
   }
+  if (hints.codecOptions & CODEC_UNPROCESSED)
+    SetConvertible();
 
   m_processInfo.SetVideoDecoderName(m_pFormatName, true);
   m_processInfo.SetVideoDimensions(m_hints.width, m_hints.height);
@@ -515,6 +595,40 @@ FAIL:
   return false;
 }
 
+void CDVDVideoCodecAmlogic::SetConvertible()
+{
+  // The picture parameters are those of the output, which differ when the video layer converts
+  m_convertible = m_hints.hdrType != StreamHdrType::HDR_TYPE_DOLBYVISION &&
+                  m_videobuffer.hdrType == m_hints.hdrType &&
+                  m_videobuffer.color_transfer == m_hints.colorTransferCharacteristic &&
+                  !m_mvcOffsets && !m_hevcMvPairDoubleWrite && !m_hints.interlaced &&
+                  !m_hints.cryptoSession;
+  if (!m_convertible)
+  {
+    CLog::Log(LOGINFO,
+              "{}: no video processing of interlaced video, 3D pairs, Dolby Vision, and with "
+              "color conversion",
+              __MODULE_NAME__);
+    return;
+  }
+
+  m_videobuffer.color_range = m_hints.colorRange == AVCOL_RANGE_JPEG;
+  if (m_hints.masteringMetadata)
+  {
+    m_videobuffer.displayMetadata = *m_hints.masteringMetadata;
+    m_videobuffer.hasDisplayMetadata = true;
+  }
+  if (m_hints.contentLightMetadata)
+  {
+    m_videobuffer.lightMetadata = *m_hints.contentLightMetadata;
+    m_videobuffer.hasLightMetadata = true;
+  }
+
+  // The driver converts these to three planes
+  if (m_hints.bitdepth == 8 && m_hints.width <= 1920 && m_hints.height <= 1088)
+    m_Codec->SetUncompressed();
+}
+
 void CDVDVideoCodecAmlogic::Close(void)
 {
   CLog::Log(LOGDEBUG, "{}::{}", __MODULE_NAME__, __FUNCTION__);
@@ -549,6 +663,7 @@ void CDVDVideoCodecAmlogic::Close(void)
   m_mvRewriterFailed = false;
   m_mvStartRejected = false;
   m_hevcMvPairDoubleWrite = 0;
+  m_convertible = false;
 
   m_opened = false;
 }
@@ -884,9 +999,13 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecAmlogic::GetPicture(VideoPicture* pVideoP
 
     m_metadataSequencer.Consume(pVideoPicture->pts, m_frameMeta);
     pVideoPicture->videoBuffer = m_videoBufferPool->Get();
-    static_cast<CAMLVideoBuffer*>(pVideoPicture->videoBuffer)->Set(this, m_Codec,
-     m_Codec->GetOMXPts(), m_Codec->GetAmlDuration(), m_Codec->GetBufferIndex(),
-     m_Codec->IsProgressive(), m_metadataToken, m_frameMeta, m_sdrWhite, m_sdrGamma);;
+    auto* buffer = static_cast<CAMLVideoBuffer*>(pVideoPicture->videoBuffer);
+    buffer->Set(this, m_Codec, m_Codec->GetOMXPts(), m_Codec->GetAmlDuration(),
+                m_Codec->GetBufferIndex(), m_Codec->IsProgressive(), m_metadataToken, m_frameMeta,
+                m_sdrWhite, m_sdrGamma);
+    buffer->m_convertible = m_convertible;
+    if (m_convertible)
+      buffer->SetPictureParams(*pVideoPicture);
   }
 
   // check for mpeg2 aspect ratio changes

@@ -13,10 +13,15 @@ if(TARGET ffmpeg::libpostproc)
 endif()
 
 if(TARGET ${APP_NAME_LC}::AML)
-  list(APPEND SOURCES AMLCodec.cpp
-                      DVDVideoCodecAmlogic.cpp)
-  list(APPEND HEADERS AMLCodec.h
-                      DVDVideoCodecAmlogic.h)
+  list(APPEND SOURCES AddonVideoProcessor.cpp
+                      AMLCodec.cpp
+                      DVDVideoCodecAmlogic.cpp
+                      DVDVideoCodecProcessor.cpp)
+  list(APPEND HEADERS AddonVideoProcessor.h
+                      AMLCodec.h
+                      DVDVideoCodecAmlogic.h
+                      DVDVideoCodecProcessor.h
+                      VideoProcessorSchedule.h)
 endif()
 
 if(CORE_SYSTEM_NAME STREQUAL windows OR CORE_SYSTEM_NAME STREQUAL windowsstore)

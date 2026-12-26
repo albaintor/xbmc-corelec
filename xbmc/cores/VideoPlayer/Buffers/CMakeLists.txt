@@ -19,6 +19,15 @@ if("gbm" IN_LIST CORE_PLATFORM_NAME_LC OR "wayland" IN_LIST CORE_PLATFORM_NAME_L
                       VideoBufferPoolDMA.h)
 endif()
 
+if(TARGET ${APP_NAME_LC}::AML)
+  list(APPEND SOURCES DmaBufIdentity.cpp
+                      DmaBufIdentityCache.cpp
+                      VideoBufferDRMPRIME.cpp)
+  list(APPEND HEADERS DmaBufIdentity.h
+                      DmaBufIdentityCache.h
+                      VideoBufferDRMPRIME.h)
+endif()
+
 if("webos" IN_LIST CORE_PLATFORM_NAME_LC)
     list(APPEND SOURCES VideoBufferStarfish.cpp)
     list(APPEND HEADERS VideoBufferStarfish.h)

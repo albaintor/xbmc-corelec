@@ -1144,7 +1144,9 @@ void CRenderManager::UpdateResolution()
 
 bool CRenderManager::IsSwitchGateOpen() const
 {
-  return !CServiceBroker::GetDataCacheCore().IsVideoHwDecoder() || aml_video_started() ||
+  // The video layer never starts when the pictures of the decoder are drawn by the GPU
+  return !CServiceBroker::GetDataCacheCore().IsVideoHwDecoder() ||
+         (m_pRenderer && !m_pRenderer->VideoBypassesFramebuffer()) || aml_video_started() ||
          std::chrono::system_clock::now() - m_videostarted > std::chrono::seconds(m_render_timeout);
 }
 
