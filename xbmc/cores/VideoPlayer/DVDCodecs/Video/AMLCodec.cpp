@@ -2556,6 +2556,10 @@ bool CAMLCodec::OpenDecoder(CDVDStreamInfo &hints, bool doviIsFEL, StreamHdrType
   m_dll->codec_init_para(&am_private->gcodec, &am_private->vcodec);
 
   std::string config_data = GetHDRStaticMetadata(dv_enable);
+  if (m_uncompressed && !dv_enable && !m_hevcMvPairDoubleWrite &&
+      (am_private->video_format == VFORMAT_HEVC || am_private->video_format == VFORMAT_H264))
+    config_data += StringUtils::Format("{}{}_double_write_mode:16", config_data.empty() ? "" : ";",
+                                       am_private->video_format == VFORMAT_HEVC ? "hevc" : "mh264");
   if (m_hevcMvPairDoubleWrite)
   {
     config_data += StringUtils::Format("{}hevc_mv_pair:{};hevc_double_write_mode:{}", config_data.empty() ? "" : ";", m_hevcMvPairPocOffset, m_hevcMvPairDoubleWrite);
@@ -3292,6 +3296,43 @@ int CAMLCodec::ReleaseFrame(const uint32_t index, bool drop)
       CLog::Log(LOGERROR, "CAMLCodec::ReleaseFrame - VIDIOC_QBUF failed: {}", strerror(errno));
   }
   return ret;
+}
+
+bool CAMLCodec::GetPicture(AMLPicture& picture)
+{
+  // Not locked during the conversion, which can take several milliseconds
+  PosixFilePtr amlVideoFile;
+  {
+    std::lock_guard<std::mutex> lock(m_amlVideoFileMutex);
+    amlVideoFile = m_amlVideoFile;
+  }
+  if (!amlVideoFile)
+    return false;
+
+  // All the buffers can be in use for a moment
+  int ret = 0;
+  for (int i = 0; i < 250; ++i)
+  {
+    ret = amlVideoFile->IOControl(AMLVIDEO_IOC_GET_PICTURE, &picture) < 0 ? errno : 0;
+    if (ret != EAGAIN)
+      break;
+    usleep(2000);
+  }
+  if (ret != 0)
+    CLog::Log(LOGERROR, "CAMLCodec::GetPicture - conversion failed: {}", strerror(ret));
+  return ret == 0;
+}
+
+void CAMLCodec::ReleasePicture(uint64_t id)
+{
+  PosixFilePtr amlVideoFile;
+  {
+    std::lock_guard<std::mutex> lock(m_amlVideoFileMutex);
+    amlVideoFile = m_amlVideoFile;
+  }
+  // Unknown to the driver when the device was opened again since
+  if (amlVideoFile)
+    amlVideoFile->IOControl(AMLVIDEO_IOC_RELEASE_PICTURE, &id);
 }
 
 double CAMLCodec::GetPresentHold(uint32_t index)

@@ -33,6 +33,7 @@ class CRendererVideoProcessorGLES : public CLinuxRendererGLES
 public:
   static void Register();
   static bool Describe(const VideoPicture& picture, VIDEO_PROCESSOR_STREAM& stream);
+  static bool CanImport(const CVideoBufferDRMPRIME& buffer);
 
   CRendererVideoProcessorGLES();
   ~CRendererVideoProcessorGLES() override;

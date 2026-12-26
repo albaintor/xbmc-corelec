@@ -60,6 +60,25 @@ struct pq_ctrl_s {
 
 #define AMLVIDEO_IOC_GET_VFQ     _IOR('V', 0x01, int)
 
+//! \brief A decoded picture in memory, as in am9_picture.h of the amlvideo driver
+struct AMLPicture
+{
+  uint32_t index{0};
+  uint32_t flags{0};
+  int32_t fd{-1};
+  uint32_t format{0};
+  uint32_t width{0};
+  uint32_t height{0};
+  uint32_t pitch[3]{};
+  uint32_t offset[3]{};
+  uint64_t id{0};
+};
+static_assert(sizeof(AMLPicture) == 56);
+
+#define AML_PICTURE_8_BIT 2
+#define AMLVIDEO_IOC_GET_PICTURE _IOWR('A', 0xe5, AMLPicture)
+#define AMLVIDEO_IOC_RELEASE_PICTURE _IOW('A', 0xe6, uint64_t)
+
 class CAMLCodec
 {
 public:
@@ -88,6 +107,11 @@ public:
   void          SetVideoRect(const CRect &SrcRect, const CRect &DestRect);
   void          SetVideoRate(int videoRate);
   uint64_t      GetOMXPts() const { return m_cur_pts; }
+  //! \brief Convert a dequeued frame to a DMA-BUF. The driver reuses it after ReleasePicture().
+  bool GetPicture(AMLPicture& picture);
+  void ReleasePicture(uint64_t id);
+  //! \brief Have the decoder write 8 bit pictures uncompressed. Set before the first packet.
+  void SetUncompressed() { m_uncompressed = true; }
   uint32_t      GetBufferIndex() const { return m_bufferIndex; };
   bool          IsProgressive() const { return m_progressive; }
   float         GetBufferLevel(int new_chunk, int &data_len, int &free_len, int &size);
@@ -183,6 +207,7 @@ private:
   bool             m_vadj1_enabled = false;
   RESOLUTION       m_video_res = RES_INVALID;
   bool             m_fullStereoFramePacking = false;
+  bool m_uncompressed{false};
   int              m_hevcMvPairDoubleWrite{0};
   int              m_hevcMvPairPocOffset{0};
   bool             m_hevcMvPairBaseBottom{false};

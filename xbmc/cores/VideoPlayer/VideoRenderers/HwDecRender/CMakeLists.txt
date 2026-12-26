@@ -46,8 +46,12 @@ if(CORE_SYSTEM_NAME STREQUAL darwin_embedded)
 endif()
 
 if(TARGET ${APP_NAME_LC}::AML)
-  list(APPEND SOURCES RendererAML.cpp)
-  list(APPEND HEADERS RendererAML.h)
+  list(APPEND SOURCES RendererAML.cpp
+                      RendererVideoProcessorGLES.cpp
+                      DRMPRIMEEGL.cpp)
+  list(APPEND HEADERS RendererAML.h
+                      RendererVideoProcessorGLES.h
+                      DRMPRIMEEGL.h)
 endif()
 
 if(CORE_SYSTEM_NAME STREQUAL android)

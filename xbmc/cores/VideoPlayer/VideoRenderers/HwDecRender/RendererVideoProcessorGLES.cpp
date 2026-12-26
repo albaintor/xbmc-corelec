@@ -19,7 +19,11 @@
 #include "utils/EGLFence.h"
 #include "utils/GLUtils.h"
 #include "windowing/WinSystem.h"
+#if defined(HAS_LIBAMCODEC)
+#include "windowing/amlogic/WinSystemAmlogicGLESContext.h"
+#else
 #include "windowing/linux/WinSystemEGL.h"
+#endif
 
 #include <algorithm>
 #include <limits>
@@ -30,6 +34,12 @@ using namespace KODI::UTILS::EGL;
 
 namespace
 {
+#if defined(HAS_LIBAMCODEC)
+using CWinSystem = KODI::WINDOWING::AML::CWinSystemAmlogicGLESContext;
+#else
+using CWinSystem = KODI::WINDOWING::LINUX::CWinSystemEGL;
+#endif
+
 void BindLinear(GLuint texture)
 {
   glBindTexture(GL_TEXTURE_2D, texture);
@@ -63,21 +73,25 @@ bool CRendererVideoProcessorGLES::Describe(const VideoPicture& picture,
   if (!drm)
     return CDVDVideoCodecProcessor::DescribePlanar(picture, stream);
 
-  const auto* winSystem =
-      dynamic_cast<KODI::WINDOWING::LINUX::CWinSystemEGL*>(CServiceBroker::GetWinSystem());
-  if (!winSystem || !drm->AcquireDescriptor())
+  if (!drm->AcquireDescriptor())
     return false;
 
   const uint32_t fourcc = drm->IsValid() ? drm->GetDescriptor()->layers[0].format : 0;
   const bool supported =
       (fourcc == DRM_FORMAT_YUV420 || fourcc == DRM_FORMAT_NV12 || fourcc == DRM_FORMAT_P010) &&
-      CDRMPRIMETextureYUV::CanImport(winSystem->GetEGLDisplay(), *drm);
+      CanImport(*drm);
   drm->ReleaseDescriptor();
 
   stream.layout = fourcc == DRM_FORMAT_YUV420 ? VIDEO_PROCESSOR_LAYOUT_PLANAR
                                               : VIDEO_PROCESSOR_LAYOUT_SEMI_PLANAR;
   stream.bit_depth = fourcc == DRM_FORMAT_P010 ? 10 : 8;
   return supported;
+}
+
+bool CRendererVideoProcessorGLES::CanImport(const CVideoBufferDRMPRIME& buffer)
+{
+  const auto* winSystem = dynamic_cast<CWinSystem*>(CServiceBroker::GetWinSystem());
+  return winSystem && CDRMPRIMETextureYUV::CanImport(winSystem->GetEGLDisplay(), buffer);
 }
 
 CRendererVideoProcessorGLES::CRendererVideoProcessorGLES() = default;
@@ -101,8 +115,7 @@ bool CRendererVideoProcessorGLES::Configure(const VideoPicture& picture,
                                             unsigned int orientation)
 {
   const auto* buffer = dynamic_cast<CVideoBufferProcessed*>(picture.videoBuffer);
-  const auto* winSystem =
-      dynamic_cast<KODI::WINDOWING::LINUX::CWinSystemEGL*>(CServiceBroker::GetWinSystem());
+  const auto* winSystem = dynamic_cast<CWinSystem*>(CServiceBroker::GetWinSystem());
   if (!buffer || !winSystem)
     return false;
 
