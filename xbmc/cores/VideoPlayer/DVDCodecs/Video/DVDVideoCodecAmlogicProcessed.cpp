@@ -128,16 +128,26 @@ void CDVDVideoCodecAmlogicProcessed::Reset()
 {
   if (CDVDVideoCodec* decoder = GetDecoder())
     decoder->Reset();
-  m_packets = 0;
-  m_refused = false;
+  ResetProgress();
   m_newestPacket = DVD_NOPTS_VALUE;
   m_newestPicture = DVD_NOPTS_VALUE;
+}
+
+void CDVDVideoCodecAmlogicProcessed::ResetProgress()
+{
+  m_checked = false;
+  m_delivered = false;
+  m_lastPicture = Clock::now();
+  m_packets = 0;
+  m_refused = false;
 }
 
 void CDVDVideoCodecAmlogicProcessed::Reopen()
 {
   if (!m_fallBack)
   {
+    ResetProgress();
+    m_newestPacket = m_newestPicture = DVD_NOPTS_VALUE;
     if (CDVDVideoCodec* decoder = GetDecoder())
       decoder->Reopen();
     return;
@@ -155,6 +165,12 @@ void CDVDVideoCodecAmlogicProcessed::Reopen()
 
 void CDVDVideoCodecAmlogicProcessed::SetSpeed(int speed)
 {
+  if (speed != m_speed)
+  {
+    m_packets = 0;
+    m_refused = false;
+    m_lastPicture = Clock::now();
+  }
   m_speed = speed;
   if (CDVDVideoCodec* decoder = GetDecoder())
     decoder->SetSpeed(speed);
@@ -202,8 +218,7 @@ bool CDVDVideoCodecAmlogicProcessed::AddData(const DemuxPacket& packet)
   m_refused = !accepted;
   if (accepted)
   {
-    if (!m_delivered)
-      ++m_packets;
+    ++m_packets;
     if (packet.pts != DVD_NOPTS_VALUE)
       m_newestPacket =
           m_newestPacket == DVD_NOPTS_VALUE ? packet.pts : std::max(m_newestPacket, packet.pts);
@@ -240,6 +255,8 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecAmlogicProcessed::GetHardwarePicture(Vide
   if (ret == VC_PICTURE)
   {
     m_delivered = true;
+    m_packets = 0;
+    m_refused = false;
     if (!m_checked && m_replaceable && !(picture->iFlags & DVP_FLAG_DROPPED))
     {
       m_checked = true;
@@ -261,12 +278,14 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecAmlogicProcessed::GetHardwarePicture(Vide
 
   if (ret == VC_ERROR)
     return FallBack("the hardware decoder returned an error");
-  if (!m_delivered && (m_packets > 0 || m_refused))
+  // Count packets since the last picture, including after a seek. A pause, a
+  // drain or a short input queue is not evidence that the hardware stalled.
+  if ((m_packets > 0 || m_refused) && m_speed == DVD_PLAYSPEED_NORMAL &&
+      !(m_control & DVD_CODEC_CTRL_DRAIN))
   {
-    if (ret == VC_FLUSHED ||
-        (m_mvc &&
-         (ret == VC_EOF || ((m_refused || m_packets >= m_hints.fpsrate / m_hints.fpsscale) &&
-                            Clock::now() - m_lastPicture > SILENT_TIME))))
+    const bool fed = m_refused || m_packets >= m_hints.fpsrate / m_hints.fpsscale;
+    const bool stalled = fed && Clock::now() - m_lastPicture > SILENT_TIME;
+    if (ret == VC_FLUSHED || (m_mvc && !m_delivered && ret == VC_EOF) || stalled)
       return FallBack("the hardware decoder stays silent");
     if (m_mvc && ret == VC_BUFFER && m_packets >= SILENT_PACKETS)
       return VC_NONE;

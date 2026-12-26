@@ -9,6 +9,7 @@
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <unistd.h>
 #include <utility>
@@ -148,6 +149,11 @@ private:
 
   int m_inFenceFd{-1};
   int m_outFenceFd{-1};
+  std::chrono::steady_clock::time_point m_flipStart{};
+  uint64_t m_sequence{0};
+  uint64_t m_sequenceNs{0};
+  unsigned int m_commits{0};
+  unsigned int m_rejected{0};
 };
 
 class CAMLDisplay

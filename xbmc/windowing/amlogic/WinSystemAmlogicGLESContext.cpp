@@ -156,6 +156,12 @@ bool CWinSystemAmlogicGLESContext::CreateNewWindow(const std::string& name,
     return false;
   }
 
+  // The mode parser knows the GUI preference, not the live GBM surface.
+  if (m_bWindowCreated)
+  {
+    current_resolution.iWidth = m_nWidth;
+    current_resolution.iHeight = m_nHeight;
+  }
   const std::string new_hdrStr = CStreamDetails::HdrTypeToString(hdrType);
   const std::string old_hdrStr = CStreamDetails::HdrTypeToString(m_hdrType);
   CLog::Log(LOGDEBUG,
@@ -307,6 +313,13 @@ bool CWinSystemAmlogicGLESContext::SetFullScreen(bool fullScreen, RESOLUTION_INF
     return false;
 
   CRenderSystemGLES::ResetRenderSystem(res.iWidth, res.iHeight);
+  RESOLUTION_INFO applied{};
+  if (m_amlDisplay->aml_get_native_resolution(&applied))
+    CLog::Log(LOGINFO, "AML DRM mode {}x{} at {:.3f} Hz, surface {}x{}, requested {:.3f} Hz",
+              applied.iScreenWidth, applied.iScreenHeight, applied.fRefreshRate,
+              m_nWidth, m_nHeight, res.fRefreshRate);
+  else
+    CLog::Log(LOGWARNING, "AML DRM mode readback failed");
   return true;
 }
 

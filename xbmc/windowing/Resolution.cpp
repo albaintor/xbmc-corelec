@@ -97,6 +97,7 @@ RESOLUTION CResolutionUtils::ChooseProcessedResolution(float fps, int width, int
 
   RESOLUTION best = RES_INVALID;
   int bestHeight = 0;
+  int bestWidth = 0;
   for (const RESOLUTION candidate : candidates)
   {
     if (candidate < RES_DESKTOP)
@@ -104,7 +105,8 @@ RESOLUTION CResolutionUtils::ChooseProcessedResolution(float fps, int width, int
     const RESOLUTION_INFO info = display.GetResolutionInfo(candidate);
     if (!(info.dwFlags & D3DPRESENTFLAG_PROGRESSIVE) || (info.dwFlags & D3DPRESENTFLAG_MODEMASK) ||
         !MathUtils::FloatEquals(info.fRefreshRate, fps, 0.01f) || info.iScreenWidth < 1920 ||
-        info.iScreenWidth > 3840 || info.iScreenHeight < 1080 || info.iScreenHeight <= bestHeight)
+        info.iScreenWidth > 3840 || info.iScreenHeight < 1080 || info.iScreenHeight < bestHeight ||
+        (info.iScreenHeight == bestHeight && info.iScreenWidth <= bestWidth))
       continue;
     if (!whitelist.empty() &&
         std::ranges::none_of(whitelist,
@@ -113,6 +115,7 @@ RESOLUTION CResolutionUtils::ChooseProcessedResolution(float fps, int width, int
       continue;
     best = candidate;
     bestHeight = info.iScreenHeight;
+    bestWidth = info.iScreenWidth;
   }
   if (best == RES_INVALID)
     return ChooseBestResolution(fps, width, height, is3D);

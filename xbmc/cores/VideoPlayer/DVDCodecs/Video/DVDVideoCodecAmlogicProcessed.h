@@ -49,6 +49,7 @@ private:
   using Clock = std::chrono::steady_clock;
 
   CDVDVideoCodec* GetDecoder() const;
+  void ResetProgress();
   bool OpenSoftware();
   VCReturn GetHardwarePicture(VideoPicture* picture);
   VCReturn GetSoftwarePairs(VideoPicture* picture);
@@ -73,7 +74,7 @@ private:
 
   bool m_delivered{false}; //!< at least one picture
   bool m_checked{false}; //!< that it can be converted
-  int m_packets{0}; //!< accepted before the first picture
+  int m_packets{0}; //!< accepted since the last picture
   bool m_refused{false}; //!< the last packet
   Clock::time_point m_lastPicture; //!< or the first packet
   double m_newestPacket;

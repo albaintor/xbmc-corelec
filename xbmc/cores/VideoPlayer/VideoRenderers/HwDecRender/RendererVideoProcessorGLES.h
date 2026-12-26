@@ -12,6 +12,7 @@
 #include "cores/VideoPlayer/VideoRenderers/LinuxRendererGLES.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
@@ -67,6 +68,9 @@ private:
   std::shared_ptr<CAddonVideoProcessor> m_processor;
   bool m_planar{true};
   int m_textureBits{8}; //!< depth of source textures that need scaling, otherwise 8
+  std::chrono::steady_clock::time_point m_sampleStart{};
+  unsigned int m_drawn{0};
+  unsigned int m_originals{0};
   int m_renderedIndex{-1}; //!< the add-on only keeps the textures of its latest picture
 
   std::array<Upload, 2> m_uploads; //!< the current and the next picture of a software decoder

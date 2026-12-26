@@ -502,6 +502,8 @@ std::string CAMLDRMUtils::aml_get_drmDevice_mode()
     return mode;
   }
 
+  if (!m_crtc)
+    return {};
   mode = static_cast<std::string>(m_crtc->mode.name);
 
   CLog::Log(LOGDEBUG, "CAMLDRMUtils::{} - current mode: {}", __FUNCTION__, mode);
@@ -539,6 +541,9 @@ bool CAMLDRMUtils::aml_set_drmDevice_mode(const RESOLUTION_INFO &res, std::strin
   const bool _hotplug_mode_switch = hotplug_mode_switch && m_connector && m_connector->count_modes > 1;
   const bool _force_mode_switch = force_mode_switch || _hotplug_mode_switch;
 
+  m_flipStart = {};
+  m_sequenceNs = 0;
+  m_commits = m_rejected = 0;
   m_width = res.iWidth;
   m_height = res.iHeight;
   m_ScreenWidth = res.iScreenWidth;
@@ -994,7 +999,34 @@ void CAMLDRMUtils::FlipPage(uint32_t fb_id)
   }
 
   if (drmModeAtomicCommit(m_fd, req, DRM_MODE_ATOMIC_NONBLOCK, NULL))
+  {
+    ++m_rejected;
     CLog::Log(LOGDEBUG, "CAMLDRMUtils::{} - failed to make drmDevice atomic commit", __FUNCTION__);
+  }
+  else
+    ++m_commits;
+
+  // Measure scanout independently of the add-on and Kodi's requested rate.
+  // An accepted nonblocking flip is not proof that a distinct picture was shown.
+  const auto now = std::chrono::steady_clock::now();
+  if (now - m_flipStart >= std::chrono::seconds(5))
+  {
+    uint64_t sequence = 0, ns = 0;
+    const bool valid = drmCrtcGetSequence(m_fd, m_crtc->crtc_id, &sequence, &ns) == 0;
+    if (m_flipStart != std::chrono::steady_clock::time_point{})
+    {
+      const double elapsed = std::chrono::duration<double>(now - m_flipStart).count();
+      const double hz = valid && m_sequenceNs && ns > m_sequenceNs && sequence > m_sequence
+                            ? 1e9 * (sequence - m_sequence) / (ns - m_sequenceNs)
+                            : 0.0;
+      CLog::Log(LOGDEBUG, "AML DRM scanout={:.3f} Hz (0 unavailable) flips/s={:.2f} rejected={}",
+                hz, m_commits / elapsed, m_rejected);
+    }
+    m_flipStart = now;
+    m_sequence = sequence;
+    m_sequenceNs = valid ? ns : 0;
+    m_commits = m_rejected = 0;
+  }
 
   if (m_inFenceFd != -1)
   {

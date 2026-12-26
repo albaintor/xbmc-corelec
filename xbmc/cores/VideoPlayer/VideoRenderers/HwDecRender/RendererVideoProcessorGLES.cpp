@@ -19,6 +19,8 @@
 #include "settings/lib/Setting.h"
 #include "utils/EGLFence.h"
 #include "utils/GLUtils.h"
+#include "utils/log.h"
+#include "windowing/GraphicContext.h"
 #include "windowing/WinSystem.h"
 #if defined(HAS_LIBAMCODEC)
 #include "windowing/amlogic/WinSystemAmlogicGLESContext.h"
@@ -128,6 +130,8 @@ bool CRendererVideoProcessorGLES::Configure(const VideoPicture& picture,
     return false;
 
   m_processor = buffer->processor;
+  m_sampleStart = {};
+  m_drawn = m_originals = 0;
   const VIDEO_PROCESSOR_STREAM& stream = m_processor->GetStream();
   m_planar = stream.layout == VIDEO_PROCESSOR_LAYOUT_PLANAR;
   m_textureBits = m_planar ? static_cast<int>(stream.bit_depth) : 8;
@@ -231,6 +235,24 @@ bool CRendererVideoProcessorGLES::UploadTexture(int index)
   buf.m_srcTextureBits = rendered ? 8 : m_textureBits;
   buf.loaded = true;
   m_renderedIndex = index;
+  // Count each video output once, even when both eyes are drawn.
+  const auto now = std::chrono::steady_clock::now();
+  if (!m_drawn)
+    m_sampleStart = now;
+  const double seconds = std::chrono::duration<double>(now - m_sampleStart).count();
+  if (seconds >= 5.0)
+  {
+    CLog::Log(LOGINFO,
+              "Video processor source={:.3f} target={:.3f} mode={:.3f} draws/s={:.2f} originals={}",
+              m_processor->GetStream().fps, m_processor->GetOutput().fps,
+              CServiceBroker::GetWinSystem()->GetGfxContext().GetFPS(), m_drawn / seconds,
+              m_originals);
+    m_sampleStart = now;
+    m_drawn = m_originals = 0;
+  }
+  ++m_drawn;
+  if (!rendered)
+    ++m_originals;
   return true;
 }
 
