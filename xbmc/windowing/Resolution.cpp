@@ -19,6 +19,7 @@
 #include "utils/log.h"
 #include "windowing/WinSystem.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <limits>
 
@@ -83,6 +84,41 @@ RESOLUTION CResolutionUtils::ChooseBestResolution(float fps, int width, int heig
   CLog::Log(LOGINFO, "Display resolution ADJUST : {} ({}) (weight: {:.3f})",
             CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo(res).strMode, res, weight);
   return res;
+}
+
+RESOLUTION CResolutionUtils::ChooseProcessedResolution(float fps, int width, int height, bool is3D)
+{
+  const std::vector<CVariant> whitelist =
+      CServiceBroker::GetSettingsComponent()->GetSettings()->GetList(
+          CSettings::SETTING_VIDEOSCREEN_WHITELIST);
+  const CDisplaySettings& display = CDisplaySettings::GetInstance();
+  std::vector<RESOLUTION> candidates;
+  CServiceBroker::GetWinSystem()->GetGfxContext().GetAllowedResolutions(candidates);
+
+  RESOLUTION best = RES_INVALID;
+  int bestHeight = 0;
+  for (const RESOLUTION candidate : candidates)
+  {
+    if (candidate < RES_DESKTOP)
+      continue;
+    const RESOLUTION_INFO info = display.GetResolutionInfo(candidate);
+    if (!(info.dwFlags & D3DPRESENTFLAG_PROGRESSIVE) || (info.dwFlags & D3DPRESENTFLAG_MODEMASK) ||
+        !MathUtils::FloatEquals(info.fRefreshRate, fps, 0.01f) || info.iScreenWidth < 1920 ||
+        info.iScreenWidth > 3840 || info.iScreenHeight < 1080 || info.iScreenHeight <= bestHeight)
+      continue;
+    if (!whitelist.empty() &&
+        std::ranges::none_of(whitelist,
+                             [name = display.GetStringFromRes(candidate)](const CVariant& entry)
+                             { return entry.asString() == name; }))
+      continue;
+    best = candidate;
+    bestHeight = info.iScreenHeight;
+  }
+  if (best == RES_INVALID)
+    return ChooseBestResolution(fps, width, height, is3D);
+
+  CLog::LogF(LOGINFO, "{} for {:.3f} fps", display.GetStringFromRes(best), fps);
+  return best;
 }
 
 void CResolutionUtils::FindResolutionFromWhitelist(float fps, int width, int height, bool is3D, RESOLUTION &resolution)

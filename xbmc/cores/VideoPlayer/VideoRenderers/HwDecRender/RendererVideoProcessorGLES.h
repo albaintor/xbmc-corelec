@@ -39,6 +39,10 @@ public:
   ~CRendererVideoProcessorGLES() override;
 
   bool Configure(const VideoPicture& picture, float fps, unsigned int orientation) override;
+#if defined(HAS_LIBAMCODEC)
+  bool IsProcessed() const override { return true; }
+  bool HasOwnRate() const override;
+#endif
   bool ConfigChanged(const VideoPicture& picture) override;
   void ReleaseBuffer(int index) override;
   bool NeedBuffer(int index) override;

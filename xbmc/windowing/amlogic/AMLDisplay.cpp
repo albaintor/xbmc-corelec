@@ -1100,7 +1100,11 @@ bool CAMLDisplay::set_native_resolution(const RESOLUTION_INFO &res, std::string 
     result = set_display_resolution(res, framebuffer_name, force_mode_switch, hotplug_mode_switch);
     if (stereo_mode != RenderStereoMode::HARDWAREBASED &&
         stereo_mode != RenderStereoMode::OFF && stereo_mode != RenderStereoMode::MONO)
+    {
+      // setting a mode clears the signaling of packed 3D
+      m_stereo_mode = RenderStereoMode::OFF;
       handle_display_stereo_mode(stereo_mode);
+    }
   }
 
   return result;

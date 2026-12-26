@@ -34,6 +34,11 @@ public:
   CAddonVideoProcessor(const ADDON::AddonInfoPtr& addonInfo, const VIDEO_PROCESSOR_STREAM& stream);
   ~CAddonVideoProcessor() override;
 
+  //! \brief Whether the display needs a mode for the rate of the output, see
+  //! CResolutionUtils::ChooseProcessedResolution()
+  static bool HasOwnRate(const VIDEO_PROCESSOR_STREAM& stream,
+                         const VIDEO_PROCESSOR_OUTPUT& output);
+
   const VIDEO_PROCESSOR_STREAM& GetStream() const { return m_stream; }
   const VIDEO_PROCESSOR_OUTPUT& GetOutput() const { return m_output; }
 

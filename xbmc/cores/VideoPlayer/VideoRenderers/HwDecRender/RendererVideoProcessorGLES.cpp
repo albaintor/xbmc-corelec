@@ -147,6 +147,14 @@ bool CRendererVideoProcessorGLES::ConfigChanged(const VideoPicture& picture)
   return !buffer || buffer->processor != m_processor;
 }
 
+#if defined(HAS_LIBAMCODEC)
+bool CRendererVideoProcessorGLES::HasOwnRate() const
+{
+  return m_processor &&
+         CAddonVideoProcessor::HasOwnRate(m_processor->GetStream(), m_processor->GetOutput());
+}
+#endif
+
 EShaderFormat CRendererVideoProcessorGLES::GetShaderFormat()
 {
   // SHADER_YV12_10 only selects sampling of the red channel, UploadTexture() sets the depth

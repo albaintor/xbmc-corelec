@@ -19,6 +19,7 @@
 #include "windowing/Resolution.h"
 #include "windowing/WinSystem.h"
 
+#include <cmath>
 #include <utility>
 
 using namespace ADDON;
@@ -28,7 +29,14 @@ AddonInfoPtr CAddonVideoProcessor::GetSelected()
   const std::string id = CServiceBroker::GetSettingsComponent()->GetSettings()->GetString(
       CSettings::SETTING_VIDEOPLAYER_VIDEOPROCESSOR);
   const CAddonMgr& manager = CServiceBroker::GetAddonMgr();
-  if (id.empty() || manager.IsAddonDisabled(id))
+  if (id.empty())
+  {
+    // Without a choice, the one that is there
+    std::vector<AddonInfoPtr> enabled;
+    manager.GetAddonInfos(enabled, true, AddonType::VIDEOPROCESSOR);
+    return enabled.size() == 1 ? enabled.front() : nullptr;
+  }
+  if (manager.IsAddonDisabled(id))
     return nullptr;
   return manager.GetAddonInfo(id, AddonType::VIDEOPROCESSOR);
 }
@@ -69,6 +77,13 @@ bool CAddonVideoProcessor::Open()
          m_output.width > 0 && m_output.height > 0;
 }
 
+bool CAddonVideoProcessor::HasOwnRate(const VIDEO_PROCESSOR_STREAM& stream,
+                                      const VIDEO_PROCESSOR_OUTPUT& output)
+{
+  return output.stereo != VIDEO_PROCESSOR_STEREO_NONE ||
+         (stream.fps > 0.0 && std::abs(output.fps - 2.0 * stream.fps) < 0.01);
+}
+
 double CAddonVideoProcessor::GetDisplayFps(KODI_HANDLE processor,
                                            const VIDEO_PROCESSOR_OUTPUT* output)
 {
@@ -78,9 +93,14 @@ double CAddonVideoProcessor::GetDisplayFps(KODI_HANDLE processor,
           CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) == ADJUST_REFRESHRATE_OFF)
     return gfx.GetFPS();
 
-  const RESOLUTION res = CResolutionUtils::ChooseBestResolution(
-      static_cast<float>(output->fps), output->width, output->height,
-      output->stereo != VIDEO_PROCESSOR_STEREO_NONE);
+  const VIDEO_PROCESSOR_STREAM& stream = static_cast<CAddonVideoProcessor*>(processor)->m_stream;
+  const RESOLUTION res =
+      HasOwnRate(stream, *output)
+          ? CResolutionUtils::ChooseProcessedResolution(
+                static_cast<float>(output->fps), output->width, output->height,
+                output->stereo != VIDEO_PROCESSOR_STEREO_NONE)
+          : CResolutionUtils::ChooseBestResolution(static_cast<float>(output->fps), output->width,
+                                                   output->height, false);
   return gfx.GetResInfo(res).fRefreshRate;
 }
 

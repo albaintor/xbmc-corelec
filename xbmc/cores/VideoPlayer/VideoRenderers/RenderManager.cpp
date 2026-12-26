@@ -852,8 +852,7 @@ RESOLUTION CRenderManager::GetResolution()
     return res;
 
   if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetInt(CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) != ADJUST_REFRESHRATE_OFF)
-    res = CResolutionUtils::ChooseBestResolution(m_fps, m_picture.iWidth, m_picture.iHeight,
-                                                 !m_picture.stereoMode.empty());
+    res = ChooseResolution();
 
   return res;
 }
@@ -1089,6 +1088,14 @@ void CRenderManager::UpdateDisplayPeriod(double displayFps)
   m_clockSync.m_displayPeriod = displayPeriod;
 }
 
+RESOLUTION CRenderManager::ChooseResolution() const
+{
+  const auto choose = m_pRenderer && m_pRenderer->HasOwnRate()
+                          ? CResolutionUtils::ChooseProcessedResolution
+                          : CResolutionUtils::ChooseBestResolution;
+  return choose(m_fps, m_picture.iWidth, m_picture.iHeight, !m_picture.stereoMode.empty());
+}
+
 void CRenderManager::UpdateResolution()
 {
   if (m_bTriggerUpdateResolution)
@@ -1123,8 +1130,7 @@ void CRenderManager::UpdateResolution()
             m_switching = true;
           }
           CServiceBroker::GetWinSystem()->GetGfxContext().SetHDRType(m_picture.hdrType);
-          RESOLUTION res = CResolutionUtils::ChooseBestResolution(
-              m_fps, m_picture.iWidth, m_picture.iHeight, !m_picture.stereoMode.empty());
+          RESOLUTION res = ChooseResolution();
           CServiceBroker::GetWinSystem()->GetGfxContext().SetVideoResolution(res, false);
           UpdateDisplayFps();
           UpdateLatencyTweak();
@@ -1580,7 +1586,9 @@ std::optional<double> CRenderManager::GetReleaseLead()
 {
   std::unique_lock lock(m_statelock);
 
-  if (m_renderState != STATE_CONFIGURED || !m_pRenderer || m_pRenderer->GetPresentLatency() < 0)
+  const bool processed = m_pRenderer && m_pRenderer->IsProcessed();
+  if (m_renderState != STATE_CONFIGURED || !m_pRenderer ||
+      (m_pRenderer->GetPresentLatency() < 0 && !processed))
     return UNKNOWN_RELEASE_LEAD_MS;
 
   // no lead until the display mode of a pending refresh switch is applied. A start picture the
@@ -1592,6 +1600,10 @@ std::optional<double> CRenderManager::GetReleaseLead()
   std::unique_lock lock2(m_presentlock);
   if ((switchPending && (m_startShowsAlone || gateOpen)) || m_switching || m_displayFpsStale)
     return {};
+
+  // the add-on prepares its shaders with the first picture
+  if (processed)
+    return UNKNOWN_RELEASE_LEAD_MS + 120.0;
 
   return CalcReleaseLead(m_startSource);
 }

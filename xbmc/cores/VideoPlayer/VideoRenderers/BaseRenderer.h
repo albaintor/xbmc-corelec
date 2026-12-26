@@ -108,6 +108,11 @@ public:
   virtual void WakeVsyncPresent() {}
   //! Vsyncs from the release of a frame to its scan-out, -1 when unknown
   virtual int GetPresentLatency() const { return -1; }
+
+  //! \brief Whether an add-on renders the pictures
+  virtual bool IsProcessed() const { return false; }
+  //! \brief Whether they need a mode for their own rate, see ChooseProcessedResolution()
+  virtual bool HasOwnRate() const { return false; }
   //! Milliseconds a stage after the release (a deinterlacer) holds the frame before the one at
   //! `index` until that one is released, known for the next frame to queue and the last queued
   virtual double GetPresentHold(int index) const { return 0.0; }

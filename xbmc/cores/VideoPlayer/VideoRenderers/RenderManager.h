@@ -185,6 +185,7 @@ protected:
   //! The picture gate of a refresh switch: software decode, or the hardware decoder has started
   //! its output or timed out since the trigger
   bool IsSwitchGateOpen() const;
+  RESOLUTION ChooseResolution() const;
   //! Render thread: reads the refresh rate of the display mode when the mode changes or is applied
   //! again
   void UpdateDisplayFps();

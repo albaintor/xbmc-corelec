@@ -119,6 +119,15 @@ class CResolutionUtils
 {
 public:
   static RESOLUTION ChooseBestResolution(float fps, int width, int height, bool is3D);
+
+  /*!
+   * \brief The mode for video that an add-on interpolates or packs in 3D.
+   *
+   * The 3D modes of a display do not offer such rates. Packed 3D also goes over the timing of a 2D
+   * mode, when it is signaled. The largest mode leaves the most to each view.
+   */
+  static RESOLUTION ChooseProcessedResolution(float fps, int width, int height, bool is3D);
+
   static bool HasWhitelist();
   static void PrintWhitelist();
 

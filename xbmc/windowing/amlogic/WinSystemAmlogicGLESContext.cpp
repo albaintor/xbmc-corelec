@@ -6,27 +6,29 @@
  *  See LICENSES/README.md for more information.
  */
 
-#include "VideoSyncAML.h"
 #include "WinSystemAmlogicGLESContext.h"
+
+#include "ServiceBroker.h"
+#include "VideoSyncAML.h"
 #include "cores/DataCacheCore.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/AMLCodec.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecAmlogicProcessed.h"
 #include "cores/VideoPlayer/VideoRenderers/HwDecRender/RendererVideoProcessorGLES.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIWindowManager.h"
-#include "platform/linux/SysfsPath.h"
-#include "ServiceBroker.h"
 #include "settings/DisplaySettings.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
+#include "threads/SingleLock.h"
 #include "utils/AMLUtils.h"
 #include "utils/MathUtils.h"
 #include "utils/Variant.h"
 #include "utils/XTimeUtils.h"
 #include "utils/log.h"
-#include "threads/SingleLock.h"
 #include "windowing/GraphicContext.h"
 #include "windowing/WindowSystemFactory.h"
+
+#include "platform/linux/SysfsPath.h"
 
 #include <algorithm>
 
@@ -175,6 +177,11 @@ bool CWinSystemAmlogicGLESContext::CreateNewWindow(const std::string& name,
     __FUNCTION__,
     res.iWidth, res.iHeight, res.iScreenWidth, res.iScreenHeight, res.fRefreshRate, res.dwFlags, nativeGUI);
 
+  // packed 3D goes over the timing of a 2D mode, so only its signaling ends
+  const bool leavePacked =
+      stereo_mode == RenderStereoMode::OFF && (m_stereo_mode == RenderStereoMode::SPLIT_VERTICAL ||
+                                               m_stereo_mode == RenderStereoMode::SPLIT_HORIZONTAL);
+
   // check if mode switch is needed
   if (current_resolution.iWidth == res.iWidth && current_resolution.iHeight == res.iHeight &&
       current_resolution.iScreenWidth == res.iScreenWidth &&
@@ -184,8 +191,13 @@ bool CWinSystemAmlogicGLESContext::CreateNewWindow(const std::string& name,
           (res.dwFlags & D3DPRESENTFLAG_MODEMASK) &&
       m_bWindowCreated && nativeGUI == m_nativeGUI && !force_mode_switch_by_hdr &&
       !force_mode_switch_by_hotplug && !force_mode_switch_by_fractional_rate &&
-      !force_mode_switch_by_stereo_mode)
+      (!force_mode_switch_by_stereo_mode || leavePacked))
   {
+    if (leavePacked)
+    {
+      m_amlDisplay->handle_display_stereo_mode(stereo_mode);
+      m_stereo_mode = stereo_mode;
+    }
     CLog::Log(LOGDEBUG, "CWinSystemAmlogicGLESContext::{}: No need to create a new window", __FUNCTION__);
     return true;
   }
