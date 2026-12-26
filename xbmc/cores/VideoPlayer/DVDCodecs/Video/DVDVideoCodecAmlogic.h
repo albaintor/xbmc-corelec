@@ -49,6 +49,8 @@ public:
   bool AcquireDescriptor() override;
   void SyncEnd() override;
   void ReleasePicture();
+  //! \brief The driver puts the views of a pair side by side, so that the memory is twice as wide
+  void SetMemoryParams(const VideoPicture& picture, bool pair);
 
   void Set(CDVDVideoCodecAmlogic *codec, std::shared_ptr<CAMLCodec> amlcodec, uint64_t omxPts, int amlDuration, uint32_t bufferIndex,
            bool progressive, uint32_t metadataToken, AMLFrameMetadataPtr metadata, float sdrWhite,
@@ -77,12 +79,13 @@ public:
   float m_sdrWhite{0.0f};
   float m_sdrGamma{0.0f};
 
-  bool m_convertible{false}; //!< its picture parameters are set, and describe the memory
+  bool m_convertible{false}; //!< its memory parameters are set
 
 private:
   bool Convert();
 
   AMLPicture m_amlPicture;
+  bool m_rightFirst{false};
   std::weak_ptr<CAMLCodec> m_converter; //!< of the picture, which it gets back
   mutable AVDRMFrameDescriptor m_descriptor{};
 };

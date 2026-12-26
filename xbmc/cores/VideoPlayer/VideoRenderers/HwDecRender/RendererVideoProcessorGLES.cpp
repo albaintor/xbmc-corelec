@@ -82,6 +82,13 @@ bool CRendererVideoProcessorGLES::Describe(const VideoPicture& picture,
       CanImport(*drm);
   drm->ReleaseDescriptor();
 
+  // The decoder puts a pair of views side by side
+  if (drm->GetWidth() == 2 * picture.iWidth)
+  {
+    stream.width = drm->GetWidth();
+    stream.stereo = VIDEO_PROCESSOR_STEREO_LEFT_RIGHT;
+  }
+
   stream.layout = fourcc == DRM_FORMAT_YUV420 ? VIDEO_PROCESSOR_LAYOUT_PLANAR
                                               : VIDEO_PROCESSOR_LAYOUT_SEMI_PLANAR;
   stream.bit_depth = fourcc == DRM_FORMAT_P010 ? 10 : 8;

@@ -207,6 +207,9 @@ bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
     return m_processor != nullptr;
 
   VIDEO_PROCESSOR_STREAM stream = {};
+  stream.width = picture.iWidth;
+  stream.height = picture.iHeight;
+  stream.stereo = GetStereo(picture);
   const bool supported = m_describe(picture, stream);
   // A dropped picture may have no data to tell by
   if (!supported && (picture.iFlags & DVP_FLAG_DROPPED))
@@ -220,9 +223,6 @@ bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
   if (!supported)
     return false;
 
-  stream.width = picture.iWidth;
-  stream.height = picture.iHeight;
-  stream.stereo = m_stereo;
   stream.fps = m_sourceFps;
   const RESOLUTION_INFO mode = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
   stream.display = {static_cast<unsigned int>(mode.iScreenWidth),
@@ -311,6 +311,9 @@ void CDVDVideoCodecProcessor::Output(VideoPicture* picture)
 
   picture->iDisplayWidth = picture->iDisplayWidth * output.width / stream.width;
   picture->iDisplayHeight = picture->iDisplayHeight * output.height / stream.height;
+  // A pair of views, which the decoder put side by side
+  if (stream.stereo != m_stereo)
+    picture->stereoMode = "left_right";
   picture->iWidth = output.width;
   picture->iHeight = output.height;
   if (std::memcmp(&output.color, &stream.color, sizeof(output.color)) != 0)

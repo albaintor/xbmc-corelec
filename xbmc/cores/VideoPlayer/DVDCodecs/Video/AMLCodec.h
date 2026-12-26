@@ -75,6 +75,7 @@ struct AMLPicture
 };
 static_assert(sizeof(AMLPicture) == 56);
 
+#define AML_PICTURE_RIGHT_FIRST 1 //!< the order of the views of a pair
 #define AML_PICTURE_8_BIT 2
 #define AMLVIDEO_IOC_GET_PICTURE _IOWR('A', 0xe5, AMLPicture)
 #define AMLVIDEO_IOC_RELEASE_PICTURE _IOW('A', 0xe6, uint64_t)
