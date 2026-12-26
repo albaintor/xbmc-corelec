@@ -501,6 +501,9 @@ void CAddonVideoCodec::Reset()
 {
   CLog::Log(LOGDEBUG, "CAddonVideoCodec: Reset");
 
+  if (!m_ifc.videocodec->toAddon->get_picture)
+    return; // the add-on has no decoder
+
   // Get the remaining pictures out of the external decoder. Re-zero the
   // struct on every iteration so fields the addon does not write do not
   // leak across drain calls.

@@ -81,7 +81,7 @@ public:
   void SetSpeed(int speed) override;
   const char* GetName() override { return m_name.c_str(); }
   unsigned GetConvergeCount() override { return m_decoder->GetConvergeCount(); }
-  unsigned GetAllowedReferences() override { return m_decoder->GetAllowedReferences(); }
+  unsigned GetAllowedReferences() override;
   int GetDataLevel() const override { return m_decoder->GetDataLevel(); }
   void SetCodecControl(int flags) override { m_decoder->SetCodecControl(flags); }
   void Reopen() override;

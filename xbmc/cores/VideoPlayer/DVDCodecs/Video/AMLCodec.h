@@ -113,6 +113,7 @@ public:
   void ReleasePicture(uint64_t id);
   //! \brief Have the decoder write 8 bit pictures uncompressed. Set before the first packet.
   void SetUncompressed() { m_uncompressed = true; }
+  bool HasPictureFailed() const { return m_pictureFailed; }
   uint32_t      GetBufferIndex() const { return m_bufferIndex; };
   bool          IsProgressive() const { return m_progressive; }
   float         GetBufferLevel(int new_chunk, int &data_len, int &free_len, int &size);
@@ -209,6 +210,7 @@ private:
   RESOLUTION       m_video_res = RES_INVALID;
   bool             m_fullStereoFramePacking = false;
   bool m_uncompressed{false};
+  std::atomic<bool> m_pictureFailed{false};
   int              m_hevcMvPairDoubleWrite{0};
   int              m_hevcMvPairPocOffset{0};
   bool             m_hevcMvPairBaseBottom{false};

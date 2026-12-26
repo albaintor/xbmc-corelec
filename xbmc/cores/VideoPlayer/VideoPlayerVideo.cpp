@@ -728,11 +728,12 @@ bool CVideoPlayerVideo::ProcessDecoderOutput(double &frametime, double &pts)
 
   if (decoderState == CDVDVideoCodec::VC_REOPEN)
   {
+    // Back in front of the queue, in their order. With a priority they would be decoded at once,
+    // over the pictures that wait to be shown.
     while (!m_packets.empty())
     {
-      auto msg = std::static_pointer_cast<CDVDMsgDemuxerPacket>(m_packets.front().message);
-      m_packets.pop_front();
-      SendMessage(msg, 10);
+      SendMessageBack(m_packets.back().message);
+      m_packets.pop_back();
     }
 
     m_pVideoCodec->Reopen();

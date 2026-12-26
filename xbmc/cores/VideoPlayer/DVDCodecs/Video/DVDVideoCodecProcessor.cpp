@@ -175,6 +175,17 @@ void CDVDVideoCodecProcessor::SetSpeed(int speed)
   m_decoder->SetSpeed(speed);
 }
 
+unsigned CDVDVideoCodecProcessor::GetAllowedReferences()
+{
+  if (!m_processor)
+    return 0; // the limit is for converted pictures, the video layer has its own
+
+  // The limit is for the pictures of the decoder, and several outputs use the same ones
+  const unsigned allowed = m_decoder->GetAllowedReferences();
+  return m_schedule ? static_cast<unsigned>(allowed * std::max(1.0, GetOutputFps() / m_sourceFps))
+                    : allowed;
+}
+
 double CDVDVideoCodecProcessor::GetOutputFps() const
 {
   return m_schedule ? m_processor->GetOutput().fps : 0.0;

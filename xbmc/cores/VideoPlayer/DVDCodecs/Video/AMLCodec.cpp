@@ -3026,7 +3026,7 @@ bool CAMLCodec::AddData(uint8_t *pData, size_t iSize, double dts, double pts)
     Reset();
     return false;
   }
-  if (iSize > 50000)
+  if (iSize > 50000 && !(m_uncompressed && am_private->video_format == VFORMAT_H264MVC))
     usleep(2000); // wait 2ms to process larger packets
 
   if (iSize > 0)
@@ -3319,7 +3319,11 @@ bool CAMLCodec::GetPicture(AMLPicture& picture)
     usleep(2000);
   }
   if (ret != 0)
+  {
     CLog::Log(LOGERROR, "CAMLCodec::GetPicture - conversion failed: {}", strerror(ret));
+    if (ret != EAGAIN)
+      m_pictureFailed = true;
+  }
   return ret == 0;
 }
 
@@ -3429,7 +3433,11 @@ CDVDVideoCodec::VCReturn CAMLCodec::GetPicture(VideoPicture *pVideoPicture)
   if (m_drain)
     queued_frames = m_amlVideoFile->IOControl(AMLVIDEO_IOC_GET_VFQ, &queued_frames) == 0 ? queued_frames : 0;
 
-  if (m_buffer_level_ready && (buffer_level > m_minimum_buffer_level || (queued_frames > 0)) && (ret = DequeueBuffer()) == 0)
+  // The firmware is barely fast enough for MVC: with a video processing add-on, take a pair as soon
+  // as it is there and keep the buffer well filled
+  const bool eager = m_uncompressed && am_private->video_format == VFORMAT_H264MVC;
+
+  if ((eager || (m_buffer_level_ready && (buffer_level > m_minimum_buffer_level || (queued_frames > 0)))) && (ret = DequeueBuffer()) == 0)
   {
     pVideoPicture->iFlags = 0;
 
@@ -3464,8 +3472,10 @@ CDVDVideoCodec::VCReturn CAMLCodec::GetPicture(VideoPicture *pVideoPicture)
 
     return CDVDVideoCodec::VC_PICTURE;
   }
-  else if (m_drain && m_buffer_level_ready && (queued_frames == 0))
+  else if (m_drain && (m_buffer_level_ready || eager) && (queued_frames == 0))
     return CDVDVideoCodec::VC_EOF;
+  else if (eager && !m_drain && ret == EAGAIN && buffer_level < 85.0f && elapsed_since_last_frame <= std::chrono::seconds(m_decoder_timeout))
+    return CDVDVideoCodec::VC_BUFFER;
   else if ((m_drain && m_buffer_level_ready) || (buffer_level > (streambuffer ? 100.0f : 10.0f)))
     return CDVDVideoCodec::VC_NONE;
   else if (ret != EAGAIN || elapsed_since_last_frame > std::chrono::seconds(m_decoder_timeout))

@@ -10,6 +10,7 @@
 #include "WinSystemAmlogicGLESContext.h"
 #include "cores/DataCacheCore.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/AMLCodec.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecAmlogicProcessed.h"
 #include "cores/VideoPlayer/VideoRenderers/HwDecRender/RendererVideoProcessorGLES.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/GUIWindowManager.h"
@@ -106,6 +107,7 @@ bool CWinSystemAmlogicGLESContext::InitWindowSystem()
   }
 
   CRendererVideoProcessorGLES::Register();
+  CDVDVideoCodecAmlogicProcessed::Register();
   return true;
 }
 

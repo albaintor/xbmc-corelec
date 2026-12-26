@@ -604,6 +604,11 @@ FAIL:
   return false;
 }
 
+bool CDVDVideoCodecAmlogic::HasFailed() const
+{
+  return m_startFailed || (m_Codec && m_Codec->HasPictureFailed());
+}
+
 void CDVDVideoCodecAmlogic::SetConvertible()
 {
   // The picture parameters are those of the output, which differ when the video layer converts
@@ -672,6 +677,7 @@ void CDVDVideoCodecAmlogic::Close(void)
   m_mvStartRejected = false;
   m_hevcMvPairDoubleWrite = 0;
   m_convertible = false;
+  m_startFailed = false;
 
   m_opened = false;
 }
@@ -843,7 +849,10 @@ bool CDVDVideoCodecAmlogic::AddData(const DemuxPacket &packet)
 
       CLog::Log(LOGINFO, "CDVDVideoCodecAmlogic::{}: Open decoder: fps:{:d}/{:d}", __FUNCTION__, m_hints.fpsrate, m_hints.fpsscale);
       if (m_Codec && !m_Codec->OpenDecoder(m_hints, doviIsFEL, m_videobuffer.hdrType))
+      {
         CLog::Log(LOGERROR, "CDVDVideoCodecAmlogic::{}: Failed to open Amlogic Codec", __FUNCTION__);
+        m_startFailed = true;
+      }
 
       m_videoBufferPool = std::shared_ptr<CAMLVideoBufferPool>(new CAMLVideoBufferPool());
 

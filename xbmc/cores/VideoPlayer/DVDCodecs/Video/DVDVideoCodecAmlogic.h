@@ -124,6 +124,11 @@ public:
   virtual bool SupportsExtention();
   virtual int GetDataLevel() const override;
 
+  //! \brief Whether the decoder was started, with the first packet that it can start with
+  bool IsStarted() const { return m_opened; }
+  //! \brief Whether it did not start or cannot give its pictures to a video processing add-on
+  bool HasFailed() const;
+
 protected:
   void            Close(void);
   void            FrameRateTracking(uint8_t *pData, int iSize, double dts, double pts);
@@ -141,6 +146,7 @@ protected:
   float           m_sdrWhite{0.0f};
   float           m_sdrGamma{0.0f};
   bool m_convertible{false}; //!< pictures can go to a video processing add-on
+  bool m_startFailed{false};
   double          m_framerate;
   int             m_video_rate;
   float           m_aspect_ratio;

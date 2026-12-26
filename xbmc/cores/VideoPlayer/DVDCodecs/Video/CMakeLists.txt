@@ -16,10 +16,12 @@ if(TARGET ${APP_NAME_LC}::AML)
   list(APPEND SOURCES AddonVideoProcessor.cpp
                       AMLCodec.cpp
                       DVDVideoCodecAmlogic.cpp
+                      DVDVideoCodecAmlogicProcessed.cpp
                       DVDVideoCodecProcessor.cpp)
   list(APPEND HEADERS AddonVideoProcessor.h
                       AMLCodec.h
                       DVDVideoCodecAmlogic.h
+                      DVDVideoCodecAmlogicProcessed.h
                       DVDVideoCodecProcessor.h
                       VideoProcessorSchedule.h)
 endif()
