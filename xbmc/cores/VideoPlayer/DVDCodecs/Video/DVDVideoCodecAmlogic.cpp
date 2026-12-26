@@ -75,6 +75,14 @@ void CAMLVideoBufferPool::Return(int id)
 
 /***************************************************************************/
 
+void CAMLVideoBuffer::SetMemoryParams(const VideoPicture& picture, bool pair)
+{
+  SetPictureParams(picture);
+  if (pair)
+    m_picture.iWidth *= 2;
+  m_rightFirst = pair && picture.stereoMode == "block_rl";
+}
+
 bool CAMLVideoBuffer::AcquireDescriptor()
 {
   if (!IsValid() && m_convertible)
@@ -89,7 +97,8 @@ bool CAMLVideoBuffer::Convert()
 
   m_amlPicture = {};
   m_amlPicture.index = m_bufferIndex;
-  m_amlPicture.flags = eightBit ? AML_PICTURE_8_BIT : 0;
+  m_amlPicture.flags =
+      (eightBit ? AML_PICTURE_8_BIT : 0) | (m_rightFirst ? AML_PICTURE_RIGHT_FIRST : 0);
   if (!m_amlCodec->GetPicture(m_amlPicture))
     return false;
   m_converter = m_amlCodec;
@@ -601,12 +610,11 @@ void CDVDVideoCodecAmlogic::SetConvertible()
   m_convertible = m_hints.hdrType != StreamHdrType::HDR_TYPE_DOLBYVISION &&
                   m_videobuffer.hdrType == m_hints.hdrType &&
                   m_videobuffer.color_transfer == m_hints.colorTransferCharacteristic &&
-                  !m_mvcOffsets && !m_hevcMvPairDoubleWrite && !m_hints.interlaced &&
-                  !m_hints.cryptoSession;
+                  !m_hevcMvPairDoubleWrite && !m_hints.interlaced && !m_hints.cryptoSession;
   if (!m_convertible)
   {
     CLog::Log(LOGINFO,
-              "{}: no video processing of interlaced video, 3D pairs, Dolby Vision, and with "
+              "{}: no video processing of interlaced video, MV-HEVC, Dolby Vision, and with "
               "color conversion",
               __MODULE_NAME__);
     return;
@@ -1005,7 +1013,7 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecAmlogic::GetPicture(VideoPicture* pVideoP
                 m_sdrWhite, m_sdrGamma);
     buffer->m_convertible = m_convertible;
     if (m_convertible)
-      buffer->SetPictureParams(*pVideoPicture);
+      buffer->SetMemoryParams(*pVideoPicture, m_mvcOffsets != nullptr);
   }
 
   // check for mpeg2 aspect ratio changes

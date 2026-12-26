@@ -1384,11 +1384,12 @@ bool CAMLDisplay::aml_probe_resolutions(std::vector<RESOLUTION_INFO> &resolution
         else
           resolutions.push_back(res);
 
-        // Add fractional frame rates: 23.976, 29.97 and 59.94 Hz
+        // Add fractional frame rates: 23.976, 29.97, 47.952 and 59.94 Hz
         switch ((int)res.fRefreshRate)
         {
           case 24:
           case 30:
+          case 48:
           case 60:
             res.fRefreshRate = FractionalRate(res.fRefreshRate);
             res.strMode       = StringUtils::Format("{:d}x{:d} @ {:.2f}{} - Full Screen", res.iScreenWidth, res.iScreenHeight, res.fRefreshRate,
