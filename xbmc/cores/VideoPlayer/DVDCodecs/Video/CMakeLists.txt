@@ -13,9 +13,11 @@ if(TARGET ffmpeg::libpostproc)
 endif()
 
 if(TARGET ${APP_NAME_LC}::AML)
-  list(APPEND SOURCES AMLCodec.cpp
+  list(APPEND SOURCES AM9Codec.cpp
+                      AMLCodec.cpp
                       DVDVideoCodecAmlogic.cpp)
-  list(APPEND HEADERS AMLCodec.h
+  list(APPEND HEADERS AM9Codec.h AM9Motion.h AM9Dma.h
+                      AMLCodec.h
                       DVDVideoCodecAmlogic.h)
 endif()
 
