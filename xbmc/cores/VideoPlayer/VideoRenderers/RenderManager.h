@@ -174,6 +174,7 @@ protected:
   void PrepareNextStep();
   void PrepareNextRender();
   bool PrepareTemporalFrame();
+  void UpdateProcessingOutput();
   bool IsPresenting();
   bool IsGuiLayer();
 

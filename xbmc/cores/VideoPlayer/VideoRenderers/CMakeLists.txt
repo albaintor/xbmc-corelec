@@ -5,6 +5,7 @@ set(SOURCES BaseRenderer.cpp
             RenderFactory.cpp
             RenderFlags.cpp
             RenderManager.cpp
+            RenderManagerProcessing.cpp
             DebugRenderer.cpp)
 
 set(HEADERS BaseRenderer.h
