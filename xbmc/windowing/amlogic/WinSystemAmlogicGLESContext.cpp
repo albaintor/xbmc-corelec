@@ -14,6 +14,8 @@
 #include "guilib/GUIWindowManager.h"
 #include "platform/linux/SysfsPath.h"
 #include "ServiceBroker.h"
+#include "PackedStereoOutput.h"
+#include <fstream>
 #include "settings/DisplaySettings.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
@@ -57,6 +59,23 @@ void CWinSystemAmlogicGLESContext::Register()
 std::unique_ptr<CWinSystemBase> CWinSystemAmlogicGLESContext::CreateWinSystem()
 {
   return std::make_unique<CWinSystemAmlogicGLESContext>();
+}
+
+void CWinSystemAmlogicGLESContext::SetVideoStereoOutput(VideoStereoOutput mode, bool reset)
+{
+  using Mode=AM9::Hdmi3D::Mode;
+  m_packedOutput.Update(mode==VideoStereoOutput::SBS?Mode::SBS:
+                        mode==VideoStereoOutput::TAB?Mode::TAB:Mode::Off,reset,
+    [](const char* command) {
+      return AM9::packedSignal.Write(command,true,[&] {
+        std::ofstream config("/sys/class/amhdmitx/amhdmitx0/config");
+        config << command;
+        config.close();
+        const bool ok=!config.fail();
+        CLog::Log(ok?LOGINFO:LOGWARNING,"Packed stereo HDMI command={} success={}",command,ok);
+        return ok;
+      });
+    });
 }
 
 bool CWinSystemAmlogicGLESContext::InitWindowSystem()
@@ -171,6 +190,13 @@ bool CWinSystemAmlogicGLESContext::CreateNewWindow(const std::string& name,
     __FUNCTION__,
     res.iWidth, res.iHeight, res.iScreenWidth, res.iScreenHeight, res.fRefreshRate, res.dwFlags, nativeGUI);
 
+  // Packed stereo uses ordinary 2D scanout. Keep the EGL surface on return to
+  // the GUI only when every other display parameter is unchanged.
+  const bool leavePacked = stereo_mode == RenderStereoMode::OFF &&
+      (m_stereo_mode == RenderStereoMode::SPLIT_VERTICAL ||
+       m_stereo_mode == RenderStereoMode::SPLIT_HORIZONTAL) &&
+      AM9::packedSignal.Leaving();
+
   // check if mode switch is needed
   if (current_resolution.iWidth == res.iWidth && current_resolution.iHeight == res.iHeight &&
       current_resolution.iScreenWidth == res.iScreenWidth &&
@@ -180,8 +206,14 @@ bool CWinSystemAmlogicGLESContext::CreateNewWindow(const std::string& name,
           (res.dwFlags & D3DPRESENTFLAG_MODEMASK) &&
       m_bWindowCreated && nativeGUI == m_nativeGUI && !force_mode_switch_by_hdr &&
       !force_mode_switch_by_hotplug && !force_mode_switch_by_fractional_rate &&
-      !force_mode_switch_by_stereo_mode)
+      (!force_mode_switch_by_stereo_mode || leavePacked))
   {
+    if (leavePacked)
+    {
+      m_amlDisplay->handle_display_stereo_mode(stereo_mode);
+      m_stereo_mode = stereo_mode;
+      CLog::Log(LOGINFO, "AM9 MEMC GUI 2D restored without EGL recreation");
+    }
     CLog::Log(LOGDEBUG, "CWinSystemAmlogicGLESContext::{}: No need to create a new window", __FUNCTION__);
     return true;
   }

@@ -68,6 +68,8 @@ class CVideoReferenceClock;
 
 struct VideoPicture;
 
+enum class VideoStereoOutput { Off, SBS, TAB };
+
 class CWinSystemBase
 {
 public:
@@ -124,6 +126,7 @@ public:
    * \return average display latency in seconds, or negative value if unknown
    */
   virtual float GetDisplayLatency() { return -1.0f; }
+  virtual void SetVideoStereoOutput(VideoStereoOutput mode, bool reset) {}
 
   /*!
    * \brief Get time that should be subtracted from the display latency for this frame

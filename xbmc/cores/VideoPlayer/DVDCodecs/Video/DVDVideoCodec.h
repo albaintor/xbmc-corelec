@@ -41,10 +41,27 @@ struct DoviRpu
   std::vector<uint8_t> data;
 };
 
+// Source pair of an interpolated picture, empty without interpolation
+namespace VideoProcessing { class Module; struct PreparedField; }
+struct VideoProcessingFrameInfo
+{
+  std::shared_ptr<CVideoBuffer> future;
+  std::shared_ptr<VideoProcessing::PreparedField> prepared;
+  std::shared_ptr<VideoProcessing::Module> processor;
+  unsigned filmSteps{};
+  bool displayClocked{}, doubleRate{}, duplicateView{}, usePrepared{}, topBottom{}, swapEyes{}, hdmi3D{};
+  uint64_t currentId{}, futureId{}, streamId{}, outputId{};
+  double targetFps{}, pairDuration{};
+  bool cut{};
+  int views{1}, quality{};
+  float phase{};
+};
+
 // should be entirely filled by all codecs
 struct VideoPicture
 {
 public:
+  VideoProcessingFrameInfo processing;
   VideoPicture() = default;
   ~VideoPicture();
   VideoPicture& CopyRef(const VideoPicture &pic);
@@ -191,6 +208,8 @@ public:
    * should return codecs name
    */
   virtual const char* GetName() = 0;
+  virtual bool IsVideoProcessing() const { return false; }
+  virtual double GetProcessingTargetFps() const { return 0.0; }
 
   /**
    * How many packets should player remember, so codec can recover should

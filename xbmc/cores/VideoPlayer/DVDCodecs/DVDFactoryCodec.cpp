@@ -19,6 +19,9 @@
 #include "Overlay/DVDOverlayCodecTX3G.h"
 #include "Overlay/DVDOverlayCodecText.h"
 #include "Overlay/OverlayCodecWebVTT.h"
+#if defined(HAS_LIBAMCODEC)
+#include "Video/AM9Codec.h"
+#endif
 #include "Video/AddonVideoCodec.h"
 #include "Video/DVDVideoCodec.h"
 #include "Video/DVDVideoCodecFFmpeg.h"
@@ -67,6 +70,11 @@ std::unique_ptr<CDVDVideoCodec> CDVDFactoryCodec::CreateVideoCodec(CDVDStreamInf
     }
     return nullptr;
   }
+
+#if defined(HAS_LIBAMCODEC)
+  if (auto processor = AM9::Create(processInfo, hint, options))
+    return processor;
+#endif
 
   // platform specific video decoders
   if (!(hint.codecOptions & CODEC_FORCE_SOFTWARE))

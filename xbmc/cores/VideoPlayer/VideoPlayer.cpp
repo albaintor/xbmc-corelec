@@ -9,6 +9,10 @@
 #include "VideoPlayer.h"
 
 #include "DVDCodecs/DVDCodecUtils.h"
+#if defined(HAS_LIBAMCODEC)
+#include "DVDCodecs/Video/AM9Codec.h"
+#include "VideoProcessing/DisplayCadence.h"
+#endif
 #include "DVDDemuxers/DVDDemux.h"
 #include "DVDDemuxers/DVDDemuxCC.h"
 #include "DVDDemuxers/DVDDemuxFFmpeg.h"
@@ -5018,7 +5022,18 @@ bool CVideoPlayer::OpenVideoStream(CDVDStreamInfo& hint, bool reset)
                                                    (double)DVD_TIME_BASE * hint.fpsscale /
                                                    (hint.fpsrate * (hint.interlaced ? 2 : 1)));
 
-      m_renderManager.TriggerUpdateResolution(framerate, hint.width, hint.height, hint.stereo_mode);
+#if defined(HAS_LIBAMCODEC)
+      KODI_VP_CONFIGURATION configuration{};
+      if (AM9::Configure(hint,configuration))
+      {
+        std::string stereoMode;
+        m_renderManager.TriggerUpdateResolution(static_cast<float>(
+            VideoProcessing::PlaybackCadence(configuration).fps),
+            3840,2160,stereoMode);
+      }
+      else
+#endif
+        m_renderManager.TriggerUpdateResolution(framerate, hint.width, hint.height, hint.stereo_mode);
     }
   }
 

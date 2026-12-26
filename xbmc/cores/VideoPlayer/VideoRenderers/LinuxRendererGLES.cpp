@@ -7,6 +7,8 @@
  */
 
 #include "LinuxRendererGLES.h"
+#include "../VideoProcessing/VideoProcessing.h"
+#include "../VideoProcessing/VideoProcessingFrame.h"
 
 #include "RenderFactory.h"
 #include "ServiceBroker.h"
@@ -253,6 +255,7 @@ void CLinuxRendererGLES::AddVideoPicture(const VideoPicture &picture, int index)
     buf.videoBuffer->Release();
   }
   buf.videoBuffer = picture.videoBuffer;
+  buf.processing = picture.processing;
   buf.videoBuffer->Acquire();
   buf.loaded = false;
   buf.m_srcPrimaries = picture.color_primaries;
@@ -273,6 +276,7 @@ void CLinuxRendererGLES::AddVideoPicture(const VideoPicture &picture, int index)
 void CLinuxRendererGLES::ReleaseBuffer(int idx)
 {
   CPictureBuffer &buf = m_buffers[idx];
+  buf.processing = {};
   if (buf.videoBuffer)
   {
     buf.videoBuffer->Release();
@@ -422,6 +426,8 @@ bool CLinuxRendererGLES::Flush(bool saveBuffers)
   // references alone so the renderer can keep presenting the last frame.
   if (!saveBuffers)
   {
+    if (m_processing) m_processing->Clear();
+    m_processing.reset();
     for (int i = 0; i < m_NumYUVBuffers; i++)
     {
       DeleteTexture(i);
@@ -1082,6 +1088,8 @@ void CLinuxRendererGLES::UnInit()
   std::unique_lock lock(CServiceBroker::GetWinSystem()->GetGfxContext());
 
   glFinish();
+  if (m_processing) m_processing->Clear();
+  m_processing.reset();
 
   // YUV textures
   for (int i = 0; i < NUM_BUFFERS; ++i)
@@ -1189,7 +1197,72 @@ bool CLinuxRendererGLES::Render(unsigned int flags, int index)
   }
 
   // call texture load function
-  if (!UploadTexture(index))
+  auto& slot = m_buffers[index];
+  struct TextureRestore
+  {
+    CYuvPlane* planes;
+    GLuint previous[3]{};
+    bool active{};
+    ~TextureRestore()
+    {
+      if (active)
+        for (int p=0; p<3; ++p) planes[p].id=previous[p];
+    }
+  } restore{slot.fields[FIELD_FULL]};
+  const auto& meta = slot.processing;
+  const bool clocked=meta.displayClocked && m_processingClockIndex==index && m_processingClockTick!=0;
+  const float rawPhase=clocked?m_processingClockPhase:meta.phase;
+  if (meta.processor && meta.future && slot.videoBuffer && m_currentField == FIELD_FULL && m_format == AV_PIX_FMT_YUV420P)
+  {
+    if (m_processing && m_processing->Owner()!=meta.processor)
+    {
+      m_processing->Clear();
+      m_processing.reset();
+    }
+    if (!m_processing) m_processing=std::make_unique<VideoProcessing::Renderer>(meta.processor);
+    KODI_VP_RENDER_REQUEST request{};
+    request.pair.current=VideoProcessing::DescribeFrame(slot.videoBuffer,meta.currentId);
+    request.pair.future=VideoProcessing::DescribeFrame(meta.future.get(),meta.futureId);
+    request.pair.format=KODI_VP_I420;
+    request.pair.width=slot.image.width;
+    request.pair.height=slot.image.height;
+    request.pair.views=meta.views;
+    request.pair.layout=meta.views==2?KODI_VP_LAYOUT_SBS:KODI_VP_LAYOUT_MONO;
+    request.pair.presentation_layout=meta.views==2?
+        (meta.topBottom?KODI_VP_LAYOUT_TB:KODI_VP_LAYOUT_SBS):KODI_VP_LAYOUT_MONO;
+    request.pair.quality=meta.quality;
+    request.pair.flags=(clocked?KODI_VP_DISPLAY_CLOCKED:0u) |
+                       (m_processingClockHeld && clocked?KODI_VP_HELD:0u) |
+                       (meta.cut?KODI_VP_SCENE_CUT:0u) |
+                       (meta.usePrepared?KODI_VP_PREPARED:0u) |
+                       (meta.swapEyes?KODI_VP_SWAP_EYES:0u);
+    request.stream_id=meta.streamId;
+    request.output_id=meta.outputId;
+    request.presentation_id=clocked?m_processingClockTick:meta.outputId;
+    request.target_fps=meta.targetFps;
+    auto& gfx=CServiceBroker::GetWinSystem()->GetGfxContext();
+    request.display_fps=[]() -> double {
+      return CServiceBroker::GetWinSystem()->GetGfxContext().GetFPS();
+    };
+    request.phase=rawPhase;
+    request.film_steps=meta.filmSteps;
+    const auto view=meta.views==2?gfx.GetStereoView():RenderStereoView::OFF;
+    request.eye=view==RenderStereoView::LEFT?KODI_VP_LEFT:
+                view==RenderStereoView::RIGHT?KODI_VP_RIGHT:KODI_VP_MONO;
+    request.prepared_field=meta.prepared?meta.prepared->handle:nullptr;
+    KODI_VP_TEXTURES textures{};
+    restore.active=m_processing->Render(request,textures) && textures.layout==request.pair.layout;
+    if (restore.active)
+    {
+      CalculateTextureSourceRects(index,3);
+      for (int p=0; p<3; ++p)
+      {
+        restore.previous[p]=restore.planes[p].id;
+        restore.planes[p].id=textures.ids[p];
+      }
+    }
+  }
+  if (!restore.active && !UploadTexture(index))
   {
     return false;
   }
@@ -1201,7 +1274,8 @@ bool CLinuxRendererGLES::Render(unsigned int flags, int index)
   else if (m_renderMethod & RENDER_GLSL)
   {
     UpdateVideoFilter();
-    switch(m_renderQuality)
+    // Arrange eyes directly at display resolution, avoiding a half-height FBO.
+    switch(meta.views==2 ? RQ_SINGLEPASS : m_renderQuality)
     {
     case RQ_LOW:
     case RQ_SINGLEPASS:
@@ -1325,7 +1399,45 @@ void CLinuxRendererGLES::RenderSinglePass(int index, int field)
     m_tex[i][2][1] = m_tex[i][3][1] = planes[i].rect.y2;
   }
 
-  glDrawElements(GL_TRIANGLE_STRIP, 4, GL_UNSIGNED_BYTE, idx);
+  const auto view=CServiceBroker::GetWinSystem()->GetGfxContext().GetStereoView();
+  if (buf.processing.views==2 && view!=RenderStereoView::OFF)
+  {
+    // Kodi has already set the output viewport for this eye. The texture is always SBS.
+    const bool right=(view==RenderStereoView::RIGHT)!=buf.processing.swapEyes;
+    for (int i=0;i<3;++i)
+    {
+      const auto& rect=planes[i].rect;
+      const float split=(rect.x1+rect.x2)*0.5f;
+      m_tex[i][0][0]=m_tex[i][3][0]=right?split:rect.x1;
+      m_tex[i][1][0]=m_tex[i][2][0]=right?rect.x2:split;
+    }
+    glDrawElements(GL_TRIANGLE_STRIP, 4, GL_UNSIGNED_BYTE, idx);
+  }
+  else if (buf.processing.topBottom || buf.processing.swapEyes)
+  {
+    // All AM9 textures (including unwarped frames) contain horizontal views.
+    const int axis=buf.processing.topBottom ? 1 : 0;
+    const float start=m_vert[0][axis], end=m_vert[2][axis], mid=(start+end)*0.5f;
+    for (int eye=0;eye<2;++eye)
+    {
+      for (int i=0;i<4;++i)
+      {
+        const bool far=axis ? i>=2 : (i==1 || i==2);
+        m_vert[i][axis]=far ? (eye?end:mid) : (eye?mid:start);
+      }
+      for (int i=0;i<3;++i)
+      {
+        const auto& rect=planes[i].rect;
+        const float split=(rect.x1+rect.x2)*0.5f;
+        const bool right=(eye!=0)!=buf.processing.swapEyes;
+        m_tex[i][0][0]=m_tex[i][3][0]=right?split:rect.x1;
+        m_tex[i][1][0]=m_tex[i][2][0]=right?rect.x2:split;
+      }
+      glDrawElements(GL_TRIANGLE_STRIP, 4, GL_UNSIGNED_BYTE, idx);
+    }
+  }
+  else
+    glDrawElements(GL_TRIANGLE_STRIP, 4, GL_UNSIGNED_BYTE, idx);
 
   VerifyGLState();
 

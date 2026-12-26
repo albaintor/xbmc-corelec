@@ -9,6 +9,7 @@
 #pragma once
 
 #include "WinSystemAmlogic.h"
+#include "PackedStereoOutput.h"
 #include "cores/VideoPlayer/VideoRenderers/FrameBufferObject.h"
 #include "rendering/gles/GuiCompositeShaderGLES.h"
 #include "rendering/gles/RenderSystemGLES.h"
@@ -52,6 +53,7 @@ public:
   bool SupportsStereo(const RenderStereoMode mode) const override;
   void PresentRender(bool rendered, bool videoLayer) override;
   float GetDisplayLatency() override;
+  void SetVideoStereoOutput(VideoStereoOutput mode, bool reset) override;
 
   // GUI compositing for HDR
   bool SetGuiCompositing(int colorTransfer) override;
@@ -74,6 +76,7 @@ protected:
   void PresentRenderImpl(bool rendered) override {};
 
 private:
+  AM9::Hdmi3D m_packedOutput;
   std::unique_ptr<CEGLContextUtils> m_pGLContext;
   StreamHdrType m_hdrType = StreamHdrType::HDR_TYPE_NONE;
   uint64_t m_presentStepSeen{0};
