@@ -332,7 +332,7 @@ static void GenerateMainCategoryListing(const CURL& path, const VECADDONS& addon
 
   std::set<AddonType> uncategorized;
   for (unsigned int i = static_cast<unsigned int>(AddonType::UNKNOWN) + 1;
-       i < static_cast<unsigned int>(AddonType::MAX_TYPES) - 1; ++i)
+       i < static_cast<unsigned int>(AddonType::MAX_TYPES); ++i)
   {
     const AddonType type = static_cast<AddonType>(i);
     /*

@@ -24,6 +24,7 @@
 #include "addons/Webinterface.h"
 #include "addons/addoninfo/AddonInfo.h"
 #include "addons/addoninfo/AddonType.h"
+#include "cores/VideoPlayer/VideoProcessing/VideoProcessingAddon.h"
 #include "games/addons/GameClient.h"
 #include "games/controllers/Controller.h"
 #include "pvr/addons/PVRClient.h"
@@ -75,6 +76,8 @@ AddonPtr CAddonBuilder::Generate(const AddonInfoPtr& info, AddonType type)
       return std::make_shared<CAddonDll>(info, type);
     case AddonType::GAMEDLL:
       return std::make_shared<GAME::CGameClient>(info);
+    case AddonType::VIDEOPROCESSOR:
+      return std::make_shared<VideoProcessing::ProcessorAddon>(info);
     case AddonType::SHADERDLL:
       return std::make_shared<CAddonDll>(info, type);
     case AddonType::PLUGIN:

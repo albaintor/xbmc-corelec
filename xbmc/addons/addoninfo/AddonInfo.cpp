@@ -39,7 +39,7 @@ struct TypeMapping
 };
 
 // clang-format off
-static constexpr const std::array<TypeMapping, 42> types =
+static constexpr const std::array<TypeMapping, 43> types =
   {{
    {"unknown",                           "", AddonType::UNKNOWN,                 0, AddonInstanceSupport::SUPPORT_NONE,      "" },
    {"xbmc.metadata.scraper.albums",      "", AddonType::SCRAPER_ALBUMS,      24016, AddonInstanceSupport::SUPPORT_NONE,      "DefaultAddonAlbumInfo.png" },
@@ -82,6 +82,7 @@ static constexpr const std::array<TypeMapping, 42> types =
    {"kodi.resource.skin",                "", AddonType::RESOURCE_SKIN,           0, AddonInstanceSupport::SUPPORT_NONE,      "DefaultAddonSkin.png" },
    {"kodi.inputstream",                  "", AddonType::INPUTSTREAM,         24048, AddonInstanceSupport::SUPPORT_MANDATORY, "DefaultAddonInputstream.png" },
    {"kodi.vfs",                          "", AddonType::VFS,                 39013, AddonInstanceSupport::SUPPORT_MANDATORY, "DefaultAddonVfs.png" },
+   {"kodi.videoprocessor",                "", AddonType::VIDEOPROCESSOR,     39866, AddonInstanceSupport::SUPPORT_NONE,      "DefaultAddonVideo.png" },
    {"kodi.imagedecoder",                 "", AddonType::IMAGEDECODER,        39015, AddonInstanceSupport::SUPPORT_MANDATORY, "DefaultAddonImageDecoder.png" },
   }};
 // clang-format on

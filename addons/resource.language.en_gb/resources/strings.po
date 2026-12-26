@@ -25559,7 +25559,39 @@ msgctxt "#39219"
 msgid "Use the system Dolby Vision extensions to correctly display Dolby Vision profile 5, 7 (excludes FEL reconstruction), 8 and 10 video."
 msgstr ""
 
-#empty strings from id 39220 to 39899
+#empty strings from id 39220 to 39861
+
+#. Video processing notification. {0} is a refresh rate in Hz
+#: xbmc/cores/VideoPlayer/DVDCodecs/Video/AM9Codec.cpp
+msgctxt "#39862"
+msgid "The display does not offer a {0:.3f} Hz mode: 60 Hz is used"
+msgstr ""
+
+#. Video processing notification. {0} is a refresh rate in Hz
+#: xbmc/cores/VideoPlayer/DVDCodecs/Video/AM9Codec.cpp
+msgctxt "#39863"
+msgid "Enable the {0:.3f} Hz mode in the whitelist: 60 Hz is used"
+msgstr ""
+
+#. Video processing notification. {0} is a refresh rate in Hz
+#: xbmc/cores/VideoPlayer/DVDCodecs/Video/AM9Codec.cpp
+msgctxt "#39864"
+msgid "Enable refresh rate adjustment to use {0:.3f} Hz"
+msgstr ""
+
+#. Video postprocessing add-on category and selection
+#: system/settings/settings.xml
+msgctxt "#39866"
+msgid "Video processing add-ons"
+msgstr ""
+
+#. Description of video processor add-on selection
+#: system/settings/settings.xml
+msgctxt "#39867"
+msgid "Select an installed video processor. If none is selected, the only enabled compatible processor is used. Configure processing in the selected add-on settings."
+msgstr ""
+
+#empty strings from id 39868 to 39899
 
 #. List formatting: pattern used to join a list of exactly two items, e.g. "A and B"
 #. STR_LIST_AND_TWO
