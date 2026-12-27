@@ -47,9 +47,11 @@ endif()
 
 if(TARGET ${APP_NAME_LC}::AML)
   list(APPEND SOURCES RendererAML.cpp
+                      PackedPlaneGLES.cpp
                       RendererVideoProcessorGLES.cpp
                       DRMPRIMEEGL.cpp)
   list(APPEND HEADERS RendererAML.h
+                      PackedPlaneGLES.h
                       RendererVideoProcessorGLES.h
                       DRMPRIMEEGL.h)
 endif()

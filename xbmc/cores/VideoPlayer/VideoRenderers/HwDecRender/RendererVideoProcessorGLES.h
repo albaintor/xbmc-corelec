@@ -9,6 +9,9 @@
 #pragma once
 
 #include "DRMPRIMEEGL.h"
+#if defined(HAS_LIBAMCODEC)
+#include "PackedPlaneGLES.h"
+#endif
 #include "cores/VideoPlayer/VideoRenderers/LinuxRendererGLES.h"
 
 #include <array>
@@ -65,6 +68,9 @@ private:
 
   bool GetTextures(const VideoProcessorSource& source, VIDEO_PROCESSOR_TEXTURES& textures);
   bool UploadSource(const VideoProcessorSource& source, Upload& upload);
+#if defined(HAS_LIBAMCODEC)
+  bool Unpack(const CDRMPRIMETextureYUV& texture, Upload& upload);
+#endif
 
   std::shared_ptr<CAddonVideoProcessor> m_processor;
   bool m_planar{true};
@@ -78,7 +84,11 @@ private:
   uint64_t m_renderedTick{0};
   int m_renderedIndex{-1}; //!< the add-on only keeps the textures of its latest picture
 
-  std::array<Upload, 2> m_uploads; //!< the current and the next picture of a software decoder
+  //! The current and the next picture of a software decoder, or unpacked
+  std::array<Upload, 2> m_uploads;
+#if defined(HAS_LIBAMCODEC)
+  CPackedPlaneGLES m_packedPlane;
+#endif
   CDRMPRIMETexturePool m_texturePool;
   std::array<std::unique_ptr<KODI::UTILS::EGL::CEGLFence>, NUM_BUFFERS> m_fences;
   std::array<bool, NUM_BUFFERS> m_rendered{}; //!< since its fence

@@ -280,12 +280,16 @@ bool CRendererVideoProcessorGLES::GetTextures(const VideoProcessorSource& source
   textures.max_fall = source.GetMaxFall();
   textures.scale = m_textureBits > 8 ? 65535.0f / static_cast<float>((1 << m_textureBits) - 1) : 1;
 
+  const CDRMPRIMETextureYUV* texture = nullptr;
   if (auto* drm = dynamic_cast<CVideoBufferDRMPRIME*>(source.picture.videoBuffer))
   {
-    const CDRMPRIMETextureYUV* texture = m_texturePool.GetYUV(drm);
+    texture = m_texturePool.GetYUV(drm);
     for (int i = 0; texture && i < texture->GetNumPlanes(); ++i)
       textures.planes[i] = texture->GetTexture(i);
-    return texture != nullptr;
+#if defined(HAS_LIBAMCODEC)
+    if (!texture || !texture->GetPackedBytes(1))
+#endif
+      return texture != nullptr;
   }
 
   // Replace the older one of the two
@@ -293,12 +297,43 @@ bool CRendererVideoProcessorGLES::GetTextures(const VideoProcessorSource& source
   if (upload == m_uploads.end())
   {
     upload = std::ranges::min_element(m_uploads, {}, &Upload::id);
+#if defined(HAS_LIBAMCODEC)
+    if (texture ? !Unpack(*texture, *upload) : !UploadSource(source, *upload))
+      return false;
+    upload->id = source.id;
+#else
     if (!UploadSource(source, *upload))
       return false;
+#endif
   }
-  std::ranges::copy(upload->planes, textures.planes);
+  for (int i = 0; i < YuvImage::MAX_PLANES; ++i)
+  {
+    if (upload->planes[i])
+      textures.planes[i] = upload->planes[i];
+  }
   return true;
 }
+
+#if defined(HAS_LIBAMCODEC)
+bool CRendererVideoProcessorGLES::Unpack(const CDRMPRIMETextureYUV& texture, Upload& upload)
+{
+  const bool deep = texture.GetSourceFormat() == DRM_FORMAT_P010;
+  for (int i = 0; i < texture.GetNumPlanes(); ++i)
+  {
+    if (texture.GetPackedBytes(i) == 0)
+      continue;
+    const CPackedPlaneGLES::Plane plane = {texture.GetTexture(i),
+                                           texture.GetPackedBytes(i),
+                                           deep && i > 0 ? 4 : 2,
+                                           deep,
+                                           texture.GetTextureSize().Width() >> (i ? 1 : 0),
+                                           texture.GetTextureSize().Height() >> (i ? 1 : 0)};
+    if (!m_packedPlane.Unpack(plane, upload.planes[i]))
+      return false;
+  }
+  return true;
+}
+#endif
 
 bool CRendererVideoProcessorGLES::UploadSource(const VideoProcessorSource& source, Upload& upload)
 {

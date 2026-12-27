@@ -72,6 +72,10 @@ public:
   int GetNumPlanes() const { return m_numPlanes; }
   CSizeInt GetTextureSize() const { return {m_texWidth, m_texHeight}; }
   uint32_t GetSourceFormat() const { return m_sourceFormat; }
+#if defined(HAS_LIBAMCODEC)
+  //! \brief Bytes in each texel of a plane that has to be unpacked, otherwise 0
+  int GetPackedBytes(int plane) const { return m_packedBytes[plane]; }
+#endif
 
   // Returns true if the given DRM fourcc can be imported by this class.
   static bool SupportsFormat(uint32_t fourcc);
@@ -87,6 +91,9 @@ protected:
   int m_texWidth{0};
   int m_texHeight{0};
   uint32_t m_sourceFormat{0};
+#if defined(HAS_LIBAMCODEC)
+  std::array<int, MAX_PLANES> m_packedBytes{};
+#endif
   bool m_imported{false};
 };
 

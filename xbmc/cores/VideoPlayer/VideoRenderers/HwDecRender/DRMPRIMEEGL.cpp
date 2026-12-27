@@ -8,9 +8,13 @@
 
 #include "DRMPRIMEEGL.h"
 
+#include "utils/DRMHelpers.h"
 #include "utils/log.h"
 
+#include <atomic>
 #include <memory>
+#include <tuple>
+#include <utility>
 
 using namespace DRMPRIME;
 
@@ -141,6 +145,22 @@ struct PlaneLayout
   uint32_t planeFourcc[CDRMPRIMETextureYUV::MAX_PLANES];
   int planeWidthShift[CDRMPRIMETextureYUV::MAX_PLANES];
   int planeHeightShift[CDRMPRIMETextureYUV::MAX_PLANES];
+#if defined(HAS_LIBAMCODEC)
+  int packedBytes[CDRMPRIMETextureYUV::MAX_PLANES]{}; //!< in each texel of a packed plane
+#endif
+
+  int GetPlaneWidth(int plane, int width) const
+  {
+#if defined(HAS_LIBAMCODEC)
+    // The rows of both planes have the same number of bytes
+    if (packedBytes[plane])
+      return (width * bytes + packedBytes[plane] - 1) / packedBytes[plane];
+#endif
+    return width >> planeWidthShift[plane];
+  }
+#if defined(HAS_LIBAMCODEC)
+  int bytes{1}; //!< of a sample
+#endif
 };
 
 bool GetPlaneLayout(uint32_t sourceFormat, PlaneLayout& layout)
@@ -176,6 +196,28 @@ bool GetPlaneLayout(uint32_t sourceFormat, PlaneLayout& layout)
   }
 }
 
+#if defined(HAS_LIBAMCODEC)
+// The Mali driver imports neither 16 bit nor two channel planes. These come as plain bytes, in the
+// first format that it takes, and the renderer unpacks them.
+constexpr std::pair<uint32_t, int> PACKED_FORMATS[] = {{DRM_FORMAT_ABGR8888, 4},
+                                                       {DRM_FORMAT_R8, 1}};
+std::atomic<size_t> packedFormat{0}; // number of the format, 0 for the planes as they are
+
+bool GetPlaneLayout(uint32_t sourceFormat, size_t packed, PlaneLayout& layout)
+{
+  if (!GetPlaneLayout(sourceFormat, layout))
+    return false;
+  if (packed == 0 || layout.numPlanes != 2)
+    return true;
+
+  const bool deep = sourceFormat != DRM_FORMAT_NV12;
+  layout.bytes = deep ? 2 : 1;
+  for (int i = deep ? 0 : 1; i < layout.numPlanes; ++i)
+    std::tie(layout.planeFourcc[i], layout.packedBytes[i]) = PACKED_FORMATS[packed - 1];
+  return true;
+}
+#endif
+
 } // namespace
 
 bool CDRMPRIMETextureYUV::SupportsFormat(uint32_t fourcc)
@@ -188,34 +230,57 @@ bool CDRMPRIMETextureYUV::CanImport(EGLDisplay eglDisplay, const CVideoBufferDRM
 {
   const AVDRMFrameDescriptor& descriptor = *buffer.GetDescriptor();
   const AVDRMLayerDescriptor& layer = descriptor.layers[0];
-  PlaneLayout planeLayout;
-  if (descriptor.nb_layers != 1 || !GetPlaneLayout(layer.format, planeLayout) ||
-      layer.nb_planes != planeLayout.numPlanes)
+  if (descriptor.nb_layers != 1)
     return false;
 
   // Not every driver lists its formats, so try
   CEGLImage image{eglDisplay};
-  for (int i = 0; i < planeLayout.numPlanes; ++i)
+  const auto canImport = [&](const PlaneLayout& planeLayout)
   {
-    const AVDRMPlaneDescriptor& plane = layer.planes[i];
-    const AVDRMObjectDescriptor& object = descriptor.objects[plane.object_index];
+    for (int i = 0; i < planeLayout.numPlanes; ++i)
+    {
+      const AVDRMPlaneDescriptor& plane = layer.planes[i];
+      const AVDRMObjectDescriptor& object = descriptor.objects[plane.object_index];
 
-    CEGLImage::EglAttrs attribs{};
-    attribs.width = buffer.GetWidth() >> planeLayout.planeWidthShift[i];
-    attribs.height = buffer.GetHeight() >> planeLayout.planeHeightShift[i];
-    attribs.format = planeLayout.planeFourcc[i];
+      CEGLImage::EglAttrs attribs{};
+      attribs.width = planeLayout.GetPlaneWidth(i, buffer.GetWidth());
+      attribs.height = buffer.GetHeight() >> planeLayout.planeHeightShift[i];
+      attribs.format = planeLayout.planeFourcc[i];
 #if defined(HAS_LIBAMCODEC)
-    attribs.preserve = layer.format == DRM_FORMAT_YUV420;
+      attribs.preserve = layer.format == DRM_FORMAT_YUV420 || planeLayout.packedBytes[i];
 #endif
-    attribs.planes[0].fd = object.fd;
-    attribs.planes[0].modifier = object.format_modifier;
-    attribs.planes[0].offset = static_cast<int>(plane.offset);
-    attribs.planes[0].pitch = static_cast<int>(plane.pitch);
-    if (!image.CreateImage(attribs))
+      attribs.planes[0].fd = object.fd;
+      attribs.planes[0].modifier = object.format_modifier;
+      attribs.planes[0].offset = static_cast<int>(plane.offset);
+      attribs.planes[0].pitch = static_cast<int>(plane.pitch);
+      if (!image.CreateImage(attribs))
+        return false;
+      image.DestroyImage();
+    }
+    return true;
+  };
+
+  PlaneLayout planeLayout;
+#if defined(HAS_LIBAMCODEC)
+  for (size_t i = packedFormat; i <= std::size(PACKED_FORMATS); ++i)
+  {
+    if (!GetPlaneLayout(layer.format, i, planeLayout) || layer.nb_planes != planeLayout.numPlanes)
       return false;
-    image.DestroyImage();
+    if (canImport(planeLayout))
+    {
+      if (packedFormat.exchange(i) != i)
+        CLog::Log(LOGINFO, "CDRMPRIMETextureYUV: importing planes as packed {}",
+                  DRMHELPERS::FourCCToString(PACKED_FORMATS[i - 1].first));
+      return true;
+    }
+    if (planeLayout.numPlanes != 2)
+      return false;
   }
-  return true;
+  return false;
+#else
+  return GetPlaneLayout(layer.format, planeLayout) && layer.nb_planes == planeLayout.numPlanes &&
+         canImport(planeLayout);
+#endif
 }
 
 // Cleanup pattern taken from CDRMPRIMETexture::~CDRMPRIMETexture (above),
@@ -277,7 +342,11 @@ bool CDRMPRIMETextureYUV::Import(CVideoBufferDRMPRIME* buffer)
   AVDRMLayerDescriptor* layer = &descriptor->layers[0];
 
   PlaneLayout planeLayout;
+#if defined(HAS_LIBAMCODEC)
+  if (!GetPlaneLayout(layer->format, packedFormat, planeLayout))
+#else
   if (!GetPlaneLayout(layer->format, planeLayout))
+#endif
   {
     CLog::Log(LOGWARNING, "CDRMPRIMETextureYUV::{} - unsupported source fourcc {:#x}", __FUNCTION__,
               layer->format);
@@ -305,11 +374,12 @@ bool CDRMPRIMETextureYUV::Import(CVideoBufferDRMPRIME* buffer)
     AVDRMObjectDescriptor& object = descriptor->objects[plane.object_index];
 
     CEGLImage::EglAttrs attribs{};
-    attribs.width = m_texWidth >> planeLayout.planeWidthShift[i];
+    attribs.width = planeLayout.GetPlaneWidth(i, m_texWidth);
     attribs.height = m_texHeight >> planeLayout.planeHeightShift[i];
     attribs.format = planeLayout.planeFourcc[i];
 #if defined(HAS_LIBAMCODEC)
-    attribs.preserve = layer->format == DRM_FORMAT_YUV420;
+    attribs.preserve = layer->format == DRM_FORMAT_YUV420 || planeLayout.packedBytes[i];
+    m_packedBytes[i] = planeLayout.packedBytes[i];
 #endif
     attribs.planes[0].fd = object.fd;
     attribs.planes[0].modifier = object.format_modifier;
