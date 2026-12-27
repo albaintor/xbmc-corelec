@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 #include <drm_fourcc.h>
 
@@ -326,17 +327,26 @@ bool CRendererVideoProcessorGLES::UploadSource(const VideoProcessorSource& sourc
 
 void CRendererVideoProcessorGLES::AfterRenderHook(int index)
 {
-  m_fences[index]->DestroyFence();
-  m_fences[index]->CreateFence();
+  // No fence before the frame is complete: it can make the driver draw what there is so far, without
+  // the GUI and maybe into a buffer that is still on the display
+  m_rendered[index] = true;
 }
 
 bool CRendererVideoProcessorGLES::NeedBuffer(int index)
 {
+  // Called between two frames
+  if (std::exchange(m_rendered[index], false))
+  {
+    m_fences[index]->DestroyFence();
+    m_fences[index]->CreateFence();
+    glFlush(); // it has to be signaled without a next frame
+  }
   return m_fences[index] && !m_fences[index]->IsSignaled();
 }
 
 void CRendererVideoProcessorGLES::ReleaseBuffer(int index)
 {
+  m_rendered[index] = false;
   if (m_fences[index])
     m_fences[index]->DestroyFence();
   CLinuxRendererGLES::ReleaseBuffer(index);

@@ -76,4 +76,5 @@ private:
   std::array<Upload, 2> m_uploads; //!< the current and the next picture of a software decoder
   CDRMPRIMETexturePool m_texturePool;
   std::array<std::unique_ptr<KODI::UTILS::EGL::CEGLFence>, NUM_BUFFERS> m_fences;
+  std::array<bool, NUM_BUFFERS> m_rendered{}; //!< since its fence
 };
