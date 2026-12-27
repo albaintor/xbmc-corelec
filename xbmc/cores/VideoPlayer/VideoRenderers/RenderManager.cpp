@@ -15,6 +15,8 @@
 #include "ServiceBroker.h"
 #include "application/Application.h"
 #include "cores/DataCacheCore.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/AddonVideoProcessor.h"
+#include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecProcessor.h"
 #include "cores/VideoPlayer/Interface/TimingConstants.h"
 #include "guilib/GUIComponent.h"
 #include "guilib/StereoscopicsManager.h"
@@ -1090,9 +1092,16 @@ void CRenderManager::UpdateDisplayPeriod(double displayFps)
 
 RESOLUTION CRenderManager::ChooseResolution() const
 {
-  const auto choose = m_pRenderer && m_pRenderer->HasOwnRate()
-                          ? CResolutionUtils::ChooseProcessedResolution
-                          : CResolutionUtils::ChooseBestResolution;
+  std::unique_lock lock(m_statelock);
+  bool ownRate = m_pRenderer && m_pRenderer->HasOwnRate();
+  // Also right the first time, before there is a renderer for the picture
+  if (const auto* buffer = m_pConfigPicture ? dynamic_cast<const CVideoBufferProcessed*>(
+                                                  m_pConfigPicture->videoBuffer)
+                                            : nullptr)
+    ownRate = CAddonVideoProcessor::HasOwnRate(buffer->processor->GetStream(),
+                                               buffer->processor->GetOutput());
+  const auto choose = ownRate ? CResolutionUtils::ChooseProcessedResolution
+                              : CResolutionUtils::ChooseBestResolution;
   return choose(m_fps, m_picture.iWidth, m_picture.iHeight, !m_picture.stereoMode.empty());
 }
 
