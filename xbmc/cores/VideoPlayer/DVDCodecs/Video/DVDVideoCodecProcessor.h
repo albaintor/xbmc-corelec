@@ -96,7 +96,7 @@ public:
   int GetDataLevel() const override { return m_decoder->GetDataLevel(); }
   void SetCodecControl(int flags) override { m_decoder->SetCodecControl(flags); }
   void Reopen() override;
-  double GetOutputFps() const override;
+  double GetOutputFps() const override { return m_outputFps; }
   bool GetCodecStats(double& pts, int& droppedFrames, int& skippedPics) override
   {
     return m_decoder->GetCodecStats(pts, droppedFrames, skippedPics);
@@ -107,6 +107,7 @@ private:
   VCReturn Process(VideoPicture* picture);
   bool IsPrefetched() const;
   void Clear();
+  void UpdateOutputFps(const VideoPicture& picture);
   VIDEO_PROCESSOR_STEREO GetStereo(const VideoPicture& picture) const;
   bool IsOpenFor(const VideoPicture& picture) const;
   bool OpenProcessor(const VideoPicture& picture);
@@ -125,6 +126,7 @@ private:
   FFmpegExtraData m_extraData;
   std::string m_stereoMode;
   double m_sourceFps{0.0};
+  double m_outputFps{0.0}; //!< of the last picture that was returned, 0 for the source rate
 
   VideoProcessorSource m_format; //!< the picture that the add-ons were last opened for
   VIDEO_PROCESSOR_STEREO m_stereo{VIDEO_PROCESSOR_STEREO_NONE}; //!< and its 3D mode
@@ -140,5 +142,6 @@ private:
   bool m_offered{false}; //!< the add-ons have seen the packet that the decoder has no room for
   uint64_t m_lastId{0};
   bool m_interlaced{false};
+  bool m_timed{false}; //!< the pictures have timestamps, which the output rate needs
   bool m_normalSpeed{true};
 };

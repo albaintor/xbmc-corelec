@@ -27,7 +27,8 @@ namespace addon
 /// `kodi.videoprocessor` as extension point in its `addon.xml`.
 ///
 /// Kodi keeps decoding, timestamps, A/V sync, the conversion to RGB and
-/// composition. One instance is created for each format of a video stream.
+/// composition. One instance is created for each format of a video stream, and
+/// another one when the graphics device is replaced.
 ///
 /// The enabled add-ons are asked in turn, and those whose @ref Open returns true
 /// form a chain: @ref Render gets the pictures that the add-on before it has
@@ -82,7 +83,8 @@ public:
   /// @brief The compressed data of a decoded picture, in decoding order.
   ///
   /// Only needed for metadata that Kodi does not provide, or to catch up when the
-  /// decoder is too slow for the stream.
+  /// decoder is too slow for the stream. Not called in trick play, nor for the
+  /// pictures that the decoder already has when the add-on is opened.
   ///
   /// @param[in] packet The memory is valid during the call only
   /// @return false to skip the picture, which no other one may refer to
@@ -98,8 +100,9 @@ public:
   /// inference on a neural engine. @ref Render may be called before it is done.
   ///
   /// @param[in] picture Its memory is valid during the call, or longer as below
-  /// @return true to keep the memory unchanged until @ref ReleasePicture. The
-  ///         decoder waits when it has none left, so keep few pictures.
+  /// @return true to keep the memory unchanged until @ref ReleasePicture. Keep
+  ///         few pictures: a hardware decoder has a fixed number, and DXVA starts
+  ///         over when none is left.
   ///
   virtual bool Submit(const VIDEO_PROCESSOR_PICTURE& picture) { return false; }
   //----------------------------------------------------------------------------
@@ -119,7 +122,7 @@ public:
   /// @return false to leave the current picture as it is, or the next one at
   ///         position 1. When the output has another format, Kodi then shows the
   ///         decoded picture, which it cannot do when the output is PQ and the
-  ///         source is not.
+  ///         source is not, or when the output has another 3D layout.
   ///
   virtual bool Render(const VIDEO_PROCESSOR_TEXTURES& current,
                       const VIDEO_PROCESSOR_TEXTURES* next,

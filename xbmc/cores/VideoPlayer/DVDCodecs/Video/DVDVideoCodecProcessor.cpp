@@ -107,6 +107,11 @@ void SetColor(VideoPicture& picture, const VIDEO_PROCESSOR_COLOR& color)
   picture.lightMetadata.MaxFALL = color.max_fall;
 }
 
+bool IsInterlaced(const VideoPicture& picture)
+{
+  return picture.iFlags & (DVP_FLAG_INTERLACED | DVP_FLAG_DEINTERLACED);
+}
+
 // Renderers guess an unknown matrix from the size, which the add-on can change
 void SetUnknownMatrix(VideoPicture& picture)
 {
@@ -279,13 +284,18 @@ unsigned CDVDVideoCodecProcessor::GetAllowedReferences()
   const unsigned allowed = m_decoder->GetAllowedReferences();
   if (m_displayClocked)
     return std::min(allowed, 6u);
-  return m_schedule ? static_cast<unsigned>(allowed * std::max(1.0, GetOutputFps() / m_sourceFps))
-                    : allowed;
+  return static_cast<unsigned>(allowed * std::max(1.0, m_outputFps / m_sourceFps));
 }
 
-double CDVDVideoCodecProcessor::GetOutputFps() const
+void CDVDVideoCodecProcessor::UpdateOutputFps(const VideoPicture& picture)
 {
-  return m_schedule ? m_processor->GetOutput().format.fps : 0.0;
+  if (const auto* buffer = dynamic_cast<const CVideoBufferProcessed*>(picture.videoBuffer))
+  {
+    const double fps = buffer->processor->GetOutput().format.fps;
+    m_outputFps = m_timed && fps != m_sourceFps ? fps : 0.0;
+  }
+  else if (!(picture.iFlags & DVP_FLAG_DROPPED))
+    m_outputFps = 0.0;
 }
 
 VIDEO_PROCESSOR_STEREO CDVDVideoCodecProcessor::GetStereo(const VideoPicture& picture) const
@@ -340,9 +350,10 @@ void CDVDVideoCodecProcessor::SetStream(const VideoPicture& picture,
 bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
 {
   // Mixed content would reconfigure the renderer at every change
-  if (picture.iFlags & DVP_FLAG_INTERLACED)
+  if (IsInterlaced(picture))
   {
     m_interlaced = true;
+    m_processor.reset();
     m_schedule.reset();
     m_displayClocked = false;
   }
@@ -463,7 +474,7 @@ bool CDVDVideoCodecProcessor::IsPair() const
   const double duration = m_next->picture.pts - m_current->picture.pts;
   const double expected = DVD_TIME_BASE / m_sourceFps;
   return duration > expected * 0.5 && duration < expected * 2.6 && // one may be skipped
-         !(m_next->picture.iFlags & (DVP_FLAG_DROPPED | DVP_FLAG_INTERLACED)) &&
+         !(m_next->picture.iFlags & DVP_FLAG_DROPPED) && !IsInterlaced(m_next->picture) &&
          IsOpenFor(m_next->picture);
 }
 
@@ -498,10 +509,17 @@ void CDVDVideoCodecProcessor::Output(VideoPicture* picture)
     picture->iRepeatPicture = 0;
   }
 
-  picture->iDisplayWidth = picture->iDisplayWidth * output.width / decoded.width;
-  picture->iDisplayHeight = picture->iDisplayHeight * output.height / decoded.height;
   picture->iWidth = output.width;
   picture->iHeight = output.height;
+  if (output.stereo != decoded.stereo)
+  {
+    // Views in full size make the decoded picture twice as wide or as high as one of them
+    const double ratio = static_cast<double>(picture->iDisplayWidth) / picture->iDisplayHeight;
+    if (decoded.stereo == VIDEO_PROCESSOR_STEREO_LEFT_RIGHT && ratio > 2.6)
+      picture->iDisplayWidth /= 2;
+    else if (decoded.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM && ratio < 1.25)
+      picture->iDisplayHeight /= 2;
+  }
   if (output.stereo != m_stereo)
     picture->stereoMode = output.stereo == VIDEO_PROCESSOR_STEREO_LEFT_RIGHT   ? "left_right"
                           : output.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM ? "top_bottom"
@@ -519,6 +537,9 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecProcessor::Fetch()
   {
     source->id = ++m_lastId;
     SetUnknownMatrix(source->picture);
+    if (source->picture.pts == DVD_NOPTS_VALUE)
+      source->picture.pts = source->picture.dts;
+    m_timed |= source->picture.pts != DVD_NOPTS_VALUE;
     m_next = std::move(source);
   }
   return ret;
@@ -546,10 +567,16 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecProcessor::GetPicture(VideoPicture* pictu
   }
 
   if (m_prefetched.empty())
-    return Process(picture);
-
-  picture->CopyRef(m_prefetched.front());
-  m_prefetched.pop_front();
+  {
+    if (const VCReturn ret = Process(picture); ret != VC_PICTURE)
+      return ret;
+  }
+  else
+  {
+    picture->CopyRef(m_prefetched.front());
+    m_prefetched.pop_front();
+  }
+  UpdateOutputFps(*picture);
   return VC_PICTURE;
 }
 
@@ -602,6 +629,10 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecProcessor::Process(VideoPicture* picture)
     const VCReturn ret = Fetch();
     if (ret != VC_PICTURE && ret != VC_EOF)
       return ret;
+
+    if (m_next && m_next->picture.pts == DVD_NOPTS_VALUE &&
+        m_current->picture.pts != DVD_NOPTS_VALUE)
+      m_next->picture.pts = m_current->picture.pts + DVD_TIME_BASE / m_sourceFps;
 
     m_paired = m_next && IsPair();
     if (m_paired)

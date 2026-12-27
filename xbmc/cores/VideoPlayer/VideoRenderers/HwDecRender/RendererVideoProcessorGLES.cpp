@@ -44,11 +44,11 @@ using CWinSystem = KODI::WINDOWING::AML::CWinSystemAmlogicGLESContext;
 using CWinSystem = KODI::WINDOWING::LINUX::CWinSystemEGL;
 #endif
 
-void BindLinear(GLuint texture)
+void BindFiltered(GLuint texture, GLint filter)
 {
   glBindTexture(GL_TEXTURE_2D, texture);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
@@ -225,6 +225,17 @@ bool CRendererVideoProcessorGLES::UploadTexture(int index)
     return false;
   const bool complete = !buffer->next || GetTextures(*buffer->next, next);
 
+  // They have the filter of the scaling method when they were shown unprocessed
+  for (const VIDEO_PROCESSOR_TEXTURES* textures : {&current, &next})
+  {
+    for (const uintptr_t plane : textures->planes)
+    {
+      if (plane)
+        BindFiltered(static_cast<GLuint>(plane), GL_LINEAR);
+    }
+  }
+  glBindTexture(GL_TEXTURE_2D, 0);
+
   const double position = clocked ? m_clockPosition : buffer->position;
   const bool endpoint = clocked && complete && buffer->next && position >= 0.999;
   // Even a failed add-on render can have submitted GPU reads of the source.
@@ -233,15 +244,23 @@ bool CRendererVideoProcessorGLES::UploadTexture(int index)
   const bool rendered =
       complete && m_processor->Render(current, buffer->next ? &next : nullptr, position, output);
   VerifyGLState();
+  // The display stays in the mode of the output, and no shader converts the source to it
+  if (!rendered &&
+      (m_processor->GetOutput().format.stereo != m_processor->GetStream().decoded.stereo ||
+       (m_passthroughHDR &&
+        buffer->output.color_transfer != buffer->current->picture.color_transfer)))
+    return false;
+
   if (!m_planar)
     output.planes[2] = output.planes[1];
   SetBufferColor(buf, rendered ? buffer->output
                                : endpoint ? buffer->next->picture : buffer->current->picture);
 
+  const GLint filter = m_scalingMethod == VS_SCALINGMETHOD_NEAREST ? GL_NEAREST : GL_LINEAR;
   for (int i = 0; i < YuvImage::MAX_PLANES; ++i)
   {
     buf.fields[FIELD_FULL][i].id = static_cast<GLuint>(output.planes[i]);
-    BindLinear(buf.fields[FIELD_FULL][i].id);
+    BindFiltered(buf.fields[FIELD_FULL][i].id, filter);
   }
   glBindTexture(GL_TEXTURE_2D, 0);
   VerifyGLState();
@@ -362,7 +381,7 @@ bool CRendererVideoProcessorGLES::UploadSource(const VideoProcessorSource& sourc
     if (!upload.planes[i])
     {
       glGenTextures(1, &upload.planes[i]);
-      BindLinear(upload.planes[i]);
+      BindFiltered(upload.planes[i], GL_LINEAR);
       glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, plane.texwidth, plane.texheight, 0, format,
                    type, nullptr);
     }
@@ -401,6 +420,9 @@ void CRendererVideoProcessorGLES::ReleaseBuffer(int index)
     m_renderedIndex = -1;
   if (m_clockIndex == index)
     m_clockIndex = -1;
+  // Called for a buffer that is still needed when the GUI is not rendered
+  if (m_rendered[index] || (m_fences[index] && !m_fences[index]->IsSignaled()))
+    glFinish();
   m_rendered[index] = false;
   if (m_fences[index])
     m_fences[index]->DestroyFence();

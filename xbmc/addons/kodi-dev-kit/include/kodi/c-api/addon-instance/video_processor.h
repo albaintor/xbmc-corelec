@@ -63,6 +63,10 @@ extern "C"
 
   /// @ingroup cpp_kodi_addon_videoprocessor
   /// @brief What the pictures before or after an add-on are like.
+  ///
+  /// An output of any size is shown in the display ratio of the decoded picture,
+  /// and so is each view of a 3D output. When the add-on changes the layout of
+  /// views in full size, such as 3840x1080, it is the ratio of one of them.
   typedef struct VIDEO_PROCESSOR_FORMAT
   {
     unsigned int width;
@@ -95,7 +99,7 @@ extern "C"
     const uint8_t* extra_data; ///< of the codec, valid during the call
     size_t extra_data_size;
     enum VIDEO_PROCESSOR_GRAPHICS graphics;
-    void* device; ///< of the graphics system, or NULL
+    void* device; ///< of the graphics system, or NULL. Kept with a reference only.
     enum VIDEO_PROCESSOR_LAYOUT layout; ///< the same for all add-ons, like the depth
     unsigned int bit_depth;
     unsigned int index; ///< number of add-ons that process the pictures before this one
@@ -109,7 +113,9 @@ extern "C"
   typedef struct VIDEO_PROCESSOR_OUTPUT
   {
     struct VIDEO_PROCESSOR_FORMAT format;
-    unsigned int prefetch; ///< decoded pictures to submit before the first output is shown
+    /// Decoded pictures to submit before the first output is shown, fewer when a
+    /// hardware decoder cannot spare them
+    unsigned int prefetch;
   } VIDEO_PROCESSOR_OUTPUT;
 
   /// @ingroup cpp_kodi_addon_videoprocessor

@@ -164,3 +164,26 @@ TEST(TestVideoProcessorChain, PictureThatAnAddonLeavesGoesOn)
   EXPECT_FALSE(chain.Render(GetDecoded(2), nullptr, 0.0, output));
   EXPECT_EQ(2u, output.planes[0]);
 }
+
+TEST(TestVideoProcessorChain, DecodedPictureIsNotTakenForARenderedOne)
+{
+  CAddon first(1000, nullptr);
+  CAddon interpolation(2000, nullptr);
+  const VIDEO_PROCESSOR_FORMAT film = {1920, 1080, VIDEO_PROCESSOR_STEREO_NONE, 24.0, {}};
+  VIDEO_PROCESSOR_FORMAT smooth = film;
+  smooth.fps = 48.0;
+  CVideoProcessorChain chain(VIDEO_PROCESSOR_LAYOUT_SEMI_PLANAR);
+  chain.Add(first.instance, film, film);
+  chain.Add(interpolation.instance, film, smooth);
+
+  // Both leave the first picture, but the first add-on renders the second one
+  const VIDEO_PROCESSOR_TEXTURES current = GetDecoded(1);
+  const VIDEO_PROCESSOR_TEXTURES next = GetDecoded(2);
+  VIDEO_PROCESSOR_TEXTURES output = {};
+  first.accept = interpolation.accept = false;
+  EXPECT_FALSE(chain.Render(GetDecoded(0), &current, 0.0, output));
+  first.accept = true;
+  EXPECT_FALSE(chain.Render(current, &next, 0.5, output));
+  EXPECT_TRUE(chain.Render(current, &next, 1.0, output));
+  EXPECT_EQ(1001u, output.planes[0]);
+}

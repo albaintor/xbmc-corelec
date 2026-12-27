@@ -57,7 +57,7 @@ public:
   {
     VIDEO_PROCESSOR_TEXTURES pictures[2] = {current, next ? *next : VIDEO_PROCESSOR_TEXTURES{}};
     bool paired = next != nullptr;
-    bool rendered = false;
+    bool rendered[2] = {}; // whether an add-on made the planes
     for (Stage& stage : m_stages)
     {
       if (stage.decoded)
@@ -73,7 +73,7 @@ public:
           if (!latest.rendered && stage.format)
             return false;
           pictures[i] = latest.rendered ? latest.picture : inputs[i];
-          rendered |= latest.rendered;
+          rendered[i] |= latest.rendered;
         }
         continue;
       }
@@ -83,14 +83,17 @@ public:
       if (!done && stage.format)
         return false;
       if (!done && stage.rate && paired && position >= 1.0)
+      {
         pictures[0] = pictures[1];
-      rendered |= done;
+        rendered[0] = rendered[1];
+      }
+      rendered[0] |= done;
       paired &= !stage.rate;
     }
 
-    if (rendered)
+    if (rendered[0])
       output = pictures[0];
-    return rendered;
+    return rendered[0];
   }
 
   //! \brief Forget the pictures that the add-ons keep
