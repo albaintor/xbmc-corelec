@@ -1134,10 +1134,30 @@ void CAMLDisplay::aml_refresh_display_caps()
   m_support_3d = support_3d;
 }
 
-bool CAMLDisplay::set_native_resolution(const RESOLUTION_INFO &res, std::string framebuffer_name,
-  const RenderStereoMode stereo_mode, bool force_mode_switch, bool hotplug_mode_switch)
+namespace
+{
+bool IsPackedStereo(RenderStereoMode mode)
+{
+  return mode == RenderStereoMode::SPLIT_VERTICAL || mode == RenderStereoMode::SPLIT_HORIZONTAL;
+}
+} // namespace
+
+bool CAMLDisplay::set_native_resolution(const RESOLUTION_INFO& res,
+                                        std::string framebuffer_name,
+                                        const RenderStereoMode gui_stereo_mode,
+                                        bool force_mode_switch,
+                                        bool hotplug_mode_switch)
 {
   bool result = false;
+
+  // strId can carry the 3D formats after the mode name
+  const bool mode_set = force_mode_switch || hotplug_mode_switch ||
+                        !StringUtils::EqualsNoCase(m_amlDRMUtils->aml_get_drmDevice_mode(),
+                                                   res.strId.substr(0, res.strId.find(' ')));
+  // the 3D video is over when its signal has ended, only the GUI still has to leave 3D
+  const RenderStereoMode stereo_mode = m_packed_stereo_ended && IsPackedStereo(gui_stereo_mode)
+                                           ? RenderStereoMode::OFF
+                                           : gui_stereo_mode;
 
   if (aml_get_cpufamily_id() < AML_T7 || aml_get_cpufamily_id() == AML_S4)
   {
@@ -1148,12 +1168,10 @@ bool CAMLDisplay::set_native_resolution(const RESOLUTION_INFO &res, std::string 
   }
   else
   {
-    if (stereo_mode == RenderStereoMode::HARDWAREBASED ||
-        stereo_mode == RenderStereoMode::OFF || stereo_mode == RenderStereoMode::MONO)
+    if (!IsPackedStereo(stereo_mode))
       handle_display_stereo_mode(stereo_mode);
     result = set_display_resolution(res, framebuffer_name, force_mode_switch, hotplug_mode_switch);
-    if (stereo_mode != RenderStereoMode::HARDWAREBASED &&
-        stereo_mode != RenderStereoMode::OFF && stereo_mode != RenderStereoMode::MONO)
+    if (IsPackedStereo(stereo_mode))
     {
       // setting a mode clears the signaling of packed 3D
       m_stereo_mode = RenderStereoMode::OFF;
@@ -1161,7 +1179,37 @@ bool CAMLDisplay::set_native_resolution(const RESOLUTION_INFO &res, std::string 
     }
   }
 
+  if (mode_set && result)
+    m_mode_set_pending = false;
+  if (!IsPackedStereo(gui_stereo_mode))
+    m_packed_stereo_ended = false;
+
   return result;
+}
+
+void CAMLDisplay::EndPackedStereo()
+{
+  if (!IsPackedStereo(m_stereo_mode))
+    return;
+
+  handle_display_stereo_mode(RenderStereoMode::OFF);
+  m_packed_stereo_ended = true;
+  m_mode_set_pending = true;
+}
+
+void CAMLDisplay::ResumePackedStereo(const RenderStereoMode stereo_mode)
+{
+  if (!m_packed_stereo_ended || !IsPackedStereo(stereo_mode))
+    return;
+
+  m_packed_stereo_ended = false;
+  m_mode_set_pending = false;
+  handle_display_stereo_mode(stereo_mode);
+}
+
+bool CAMLDisplay::NeedsModeSetAfterPackedStereo() const
+{
+  return m_mode_set_pending || IsPackedStereo(m_stereo_mode);
 }
 
 void CAMLDisplay::handle_display_stereo_mode(const RenderStereoMode stereo_mode)

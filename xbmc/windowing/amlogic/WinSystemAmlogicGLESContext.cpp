@@ -177,10 +177,12 @@ bool CWinSystemAmlogicGLESContext::CreateNewWindow(const std::string& name,
     __FUNCTION__,
     res.iWidth, res.iHeight, res.iScreenWidth, res.iScreenHeight, res.fRefreshRate, res.dwFlags, nativeGUI);
 
-  // packed 3D goes over the timing of a 2D mode, so only its signaling ends
-  const bool leavePacked =
-      stereo_mode == RenderStereoMode::OFF && (m_stereo_mode == RenderStereoMode::SPLIT_VERTICAL ||
-                                               m_stereo_mode == RenderStereoMode::SPLIT_HORIZONTAL);
+  // packed 3D goes over the timing of a 2D mode, so the GUI can go on in the mode that was set
+  // since the signaling has ended
+  const bool leavePacked = stereo_mode == RenderStereoMode::OFF &&
+                           (m_stereo_mode == RenderStereoMode::SPLIT_VERTICAL ||
+                            m_stereo_mode == RenderStereoMode::SPLIT_HORIZONTAL) &&
+                           !m_amlDisplay->NeedsModeSetAfterPackedStereo();
 
   // check if mode switch is needed
   if (current_resolution.iWidth == res.iWidth && current_resolution.iHeight == res.iHeight &&
@@ -195,7 +197,7 @@ bool CWinSystemAmlogicGLESContext::CreateNewWindow(const std::string& name,
   {
     if (leavePacked)
     {
-      m_amlDisplay->handle_display_stereo_mode(stereo_mode);
+      m_amlDisplay->LeavePackedStereo();
       m_stereo_mode = stereo_mode;
     }
     CLog::Log(LOGDEBUG, "CWinSystemAmlogicGLESContext::{}: No need to create a new window", __FUNCTION__);

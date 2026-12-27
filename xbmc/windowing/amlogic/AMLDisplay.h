@@ -170,6 +170,17 @@ public:
   bool set_native_resolution(const RESOLUTION_INFO &res, std::string framebuffer_name,
     const RenderStereoMode stereo_mode, bool force_mode_switch, bool hotplug_mode_switch);
   void handle_display_stereo_mode(const RenderStereoMode stereo_mode);
+  /*!
+   * \brief End the signal of side by side or top-bottom 3D with its video, before the GUI leaves 3D.
+   *
+   * Without a mode set after its end, a display can stay in 3D or mix up the next 3D video.
+   */
+  void EndPackedStereo();
+  //! \brief Signal it again when the next video starts before the GUI has left 3D
+  void ResumePackedStereo(const RenderStereoMode stereo_mode);
+  void LeavePackedStereo() { m_packed_stereo_ended = false; }
+  //! \brief Whether the signal ends or has ended without a mode set after it
+  bool NeedsModeSetAfterPackedStereo() const;
   bool set_display_resolution(const RESOLUTION_INFO &res, std::string framebuffer_name,
     bool force_mode_switch, bool hotplug_mode_switch);
   int aml_get_display_modes_count(drmModeConnection *connection) const
@@ -210,6 +221,8 @@ private:
   bool aml_mode_to_resolution(const char *mode, RESOLUTION_INFO *res);
   bool m_bHotPlug = false;
   RenderStereoMode m_stereo_mode;
+  bool m_packed_stereo_ended = false; //!< the GUI is still in 3D
+  bool m_mode_set_pending = false;
   CHDRCapabilities m_hdr_caps;
   bool m_is_widescreen = false;
   bool m_support_3d = false;

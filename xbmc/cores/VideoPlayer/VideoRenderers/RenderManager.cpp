@@ -42,6 +42,8 @@
 #include <mutex>
 #include <utility>
 #if defined(HAS_LIBAMCODEC)
+#include "windowing/amlogic/WinSystemAmlogic.h"
+
 #include <unistd.h>
 #endif
 
@@ -271,7 +273,10 @@ bool CRenderManager::Configure()
     const bool fullSbs = m_displayClockedProcessor && m_pConfigPicture->iWidth >= 3840 &&
                          access("/storage/.config/am9-full-sbs", F_OK) == 0 &&
                          access("/storage/.config/am9-half-sbs", F_OK) != 0;
-    CServiceBroker::GetWinSystem()->GetGfxContext().SetFullSbs(fullSbs);
+    CGraphicContext& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();
+    gfx.SetFullSbs(fullSbs);
+    if (auto* winSystem = dynamic_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem()))
+      winSystem->GetAmlDisplay()->ResumePackedStereo(gfx.GetStereoMode());
     if (m_displayClockedProcessor)
       CLog::Log(LOGINFO, "Video processor display-clocked MVC {}x{} {:.3f} Hz buffers={} fullSBS={}",
                 m_pConfigPicture->iWidth, m_pConfigPicture->iHeight, m_fps, m_QueueSize, fullSbs);
@@ -671,6 +676,10 @@ void CRenderManager::UnInit()
   DeleteRenderer();
 #if defined(HAS_LIBAMCODEC)
   CServiceBroker::GetWinSystem()->GetGfxContext().SetFullSbs(false);
+  if (auto* winSystem = dynamic_cast<CWinSystemAmlogic*>(CServiceBroker::GetWinSystem());
+      winSystem && CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(
+                       CSettings::SETTING_VIDEOPLAYER_QUITSTEREOMODEONSTOP))
+    winSystem->GetAmlDisplay()->EndPackedStereo();
 #endif
 
   m_renderState = STATE_UNCONFIGURED;
