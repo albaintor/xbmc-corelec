@@ -271,7 +271,6 @@ bool CRenderManager::Configure()
     m_displayClockedProcessor = processed && processed->displayClockDuration > 0.0;
 #if defined(HAS_LIBAMCODEC)
     const bool fullSbs = m_displayClockedProcessor && m_pConfigPicture->iWidth >= 3840 &&
-                         access("/storage/.config/am9-full-sbs", F_OK) == 0 &&
                          access("/storage/.config/am9-half-sbs", F_OK) != 0;
     CGraphicContext& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();
     gfx.SetFullSbs(fullSbs);
