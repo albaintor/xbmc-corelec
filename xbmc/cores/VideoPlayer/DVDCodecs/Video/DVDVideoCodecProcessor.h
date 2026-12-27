@@ -110,6 +110,10 @@ private:
   VIDEO_PROCESSOR_STEREO GetStereo(const VideoPicture& picture) const;
   bool IsOpenFor(const VideoPicture& picture) const;
   bool OpenProcessor(const VideoPicture& picture);
+  void SetStream(const VideoPicture& picture, VIDEO_PROCESSOR_STREAM& stream) const;
+#if defined(HAS_LIBAMCODEC)
+  void OpenExpected(const CDVDStreamInfo& hints);
+#endif
   bool IsPair() const;
   void Submit(const std::shared_ptr<VideoProcessorSource>& source);
   void Output(VideoPicture* picture);
@@ -125,6 +129,7 @@ private:
   VideoProcessorSource m_format; //!< the picture that the add-ons were last opened for
   VIDEO_PROCESSOR_STEREO m_stereo{VIDEO_PROCESSOR_STEREO_NONE}; //!< and its 3D mode
   std::shared_ptr<CAddonVideoProcessor> m_processor;
+  std::shared_ptr<CAddonVideoProcessor> m_expected; //!< opened before the first picture
   std::optional<CVideoProcessorSchedule> m_schedule; //!< set when the output rate differs
   std::shared_ptr<VideoProcessorSource> m_current;
   std::shared_ptr<VideoProcessorSource> m_next;

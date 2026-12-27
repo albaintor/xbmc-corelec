@@ -21,6 +21,9 @@
 #if defined(TARGET_LINUX) || defined(TARGET_FREEBSD)
 #include "cores/VideoPlayer/Buffers/VideoBufferDRMPRIME.h"
 #endif
+#if defined(HAS_LIBAMCODEC)
+#include "utils/AMLUtils.h"
+#endif
 
 #include <algorithm>
 #include <climits>
@@ -103,6 +106,28 @@ void SetColor(VideoPicture& picture, const VIDEO_PROCESSOR_COLOR& color)
   picture.lightMetadata.MaxCLL = color.max_cll;
   picture.lightMetadata.MaxFALL = color.max_fall;
 }
+
+// Renderers guess an unknown matrix from the size, which the add-on can change
+void SetUnknownMatrix(VideoPicture& picture)
+{
+  if (picture.color_space == AVCOL_SPC_UNSPECIFIED)
+    picture.color_space =
+        picture.iWidth > 1024 || picture.iHeight >= 600 ? AVCOL_SPC_BT709 : AVCOL_SPC_BT470BG;
+}
+
+bool IsSameStream(const VIDEO_PROCESSOR_STREAM& a, const VIDEO_PROCESSOR_STREAM& b)
+{
+  return a.graphics == b.graphics && a.device == b.device && a.layout == b.layout &&
+         a.bit_depth == b.bit_depth && a.decoded.width == b.decoded.width &&
+         a.decoded.height == b.decoded.height && a.decoded.stereo == b.decoded.stereo &&
+         a.decoded.fps == b.decoded.fps &&
+         CVideoProcessorChain::IsSameColor(a.decoded.color, b.decoded.color) &&
+         a.display.width == b.display.width && a.display.height == b.display.height &&
+         a.display.fps == b.display.fps && a.display.hdr == b.display.hdr &&
+         a.display.max_luminance == b.display.max_luminance &&
+         a.display.max_average_luminance == b.display.max_average_luminance &&
+         a.display.min_luminance == b.display.min_luminance;
+}
 } // namespace
 
 bool CDVDVideoCodecProcessor::DescribePlanar(const VideoPicture& picture,
@@ -147,8 +172,49 @@ bool CDVDVideoCodecProcessor::Open(CDVDStreamInfo& hints, CDVDCodecOptions& opti
   m_stereoMode = hints.stereo_mode;
   if (hints.fpsrate > 0 && hints.fpsscale > 0)
     m_sourceFps = static_cast<double>(hints.fpsrate) / hints.fpsscale;
+#if defined(HAS_LIBAMCODEC)
+  OpenExpected(hints);
+#endif
   return true;
 }
+
+#if defined(HAS_LIBAMCODEC)
+void CDVDVideoCodecProcessor::OpenExpected(const CDVDStreamInfo& hints)
+{
+  // The hardware is barely fast enough for MVC, and takes up to three seconds of film before it
+  // delivers a picture. An add-on that leaves packets out has to see these too, or it needs several
+  // seconds to make up for them.
+  if ((hints.codec_tag != MKTAG('A', 'M', 'V', 'C') &&
+       hints.codec_tag != MKTAG('M', 'V', 'C', '1')) ||
+      hints.width <= 0 || hints.height <= 0 || m_sourceFps <= 0.0)
+    return;
+
+  // A picture that the video layer converts does not go to add-ons
+  const AMLVideoOutput output = aml_video_output(hints);
+  if (output.hdrType != hints.hdrType || output.colorTransfer != hints.colorTransferCharacteristic)
+    return;
+
+  // As the decoder and the renderer describe a pair of views
+  VideoPicture picture;
+  picture.iWidth = hints.width;
+  picture.iHeight = hints.height;
+  picture.color_space = output.colorSpace;
+  SetUnknownMatrix(picture);
+  picture.color_range = hints.colorRange == AVCOL_RANGE_JPEG;
+  picture.color_primaries = output.colorPrimaries;
+  picture.color_transfer = output.colorTransfer;
+
+  VIDEO_PROCESSOR_STREAM stream = {};
+  stream.graphics = VIDEO_PROCESSOR_GRAPHICS_GLES;
+  stream.layout = VIDEO_PROCESSOR_LAYOUT_PLANAR;
+  stream.bit_depth = 8;
+  stream.decoded.width = 2 * hints.width;
+  stream.decoded.height = hints.height;
+  stream.decoded.stereo = VIDEO_PROCESSOR_STEREO_LEFT_RIGHT;
+  SetStream(picture, stream);
+  m_expected = CAddonVideoProcessor::Create(stream);
+}
+#endif
 
 void CDVDVideoCodecProcessor::Clear()
 {
@@ -160,13 +226,16 @@ void CDVDVideoCodecProcessor::Clear()
   m_offered = false;
   if (m_processor)
     m_processor->Reset();
+  if (m_expected)
+    m_expected->Reset();
 }
 
 bool CDVDVideoCodecProcessor::AddData(const DemuxPacket& packet)
 {
-  if (m_processor && m_normalSpeed && !m_offered && packet.iSize > 0)
+  CAddonVideoProcessor* const processor = m_processor ? m_processor.get() : m_expected.get();
+  if (processor && m_normalSpeed && !m_offered && packet.iSize > 0)
   {
-    if (!m_processor->Decode({packet.pData, static_cast<size_t>(packet.iSize), packet.pts}))
+    if (!processor->Decode({packet.pData, static_cast<size_t>(packet.iSize), packet.pts}))
       return true;
     m_offered = true;
   }
@@ -185,6 +254,7 @@ void CDVDVideoCodecProcessor::Reset()
 void CDVDVideoCodecProcessor::Reopen()
 {
   Clear();
+  m_expected.reset(); // the decoder changes
   m_decoder->Reopen();
 }
 
@@ -247,6 +317,26 @@ bool CDVDVideoCodecProcessor::IsOpenFor(const VideoPicture& picture) const
          m_stereo == GetStereo(picture);
 }
 
+void CDVDVideoCodecProcessor::SetStream(const VideoPicture& picture,
+                                        VIDEO_PROCESSOR_STREAM& stream) const
+{
+  stream.codec = m_codec;
+  stream.extra_data = m_extraData.GetData();
+  stream.extra_data_size = m_extraData.GetSize();
+  stream.decoded.fps = m_sourceFps;
+  stream.decoded.color = GetColor(picture);
+
+  const CWinSystemBase& winSystem = *CServiceBroker::GetWinSystem();
+  const RESOLUTION_INFO mode = winSystem.GetGfxContext().GetResInfo();
+  stream.display.width = static_cast<unsigned int>(mode.iScreenWidth);
+  stream.display.height = static_cast<unsigned int>(mode.iScreenHeight);
+  stream.display.fps = mode.fRefreshRate;
+  const CHDRCapabilities capabilities = winSystem.GetDisplayHDRCapabilities();
+  stream.display.max_luminance = capabilities.GetMaxLuminance();
+  stream.display.max_average_luminance = capabilities.GetMaxAverageLuminance();
+  stream.display.min_luminance = capabilities.GetMinLuminance();
+}
+
 bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
 {
   // Mixed content would reconfigure the renderer at every change
@@ -258,7 +348,10 @@ bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
   }
 
   if (m_interlaced || !picture.videoBuffer)
+  {
+    m_expected.reset();
     return false;
+  }
 
   if (IsOpenFor(picture))
     return m_processor != nullptr;
@@ -279,25 +372,22 @@ bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
   m_schedule.reset();
   m_displayClocked = false;
   if (!supported)
+  {
+    m_expected.reset();
     return false;
+  }
 
-  stream.codec = m_codec;
-  stream.extra_data = m_extraData.GetData();
-  stream.extra_data_size = m_extraData.GetSize();
-  stream.decoded.fps = m_sourceFps;
-  stream.decoded.color = GetColor(picture);
+  SetStream(picture, stream);
 
-  const CWinSystemBase& winSystem = *CServiceBroker::GetWinSystem();
-  const RESOLUTION_INFO mode = winSystem.GetGfxContext().GetResInfo();
-  stream.display.width = static_cast<unsigned int>(mode.iScreenWidth);
-  stream.display.height = static_cast<unsigned int>(mode.iScreenHeight);
-  stream.display.fps = mode.fRefreshRate;
-  const CHDRCapabilities capabilities = winSystem.GetDisplayHDRCapabilities();
-  stream.display.max_luminance = capabilities.GetMaxLuminance();
-  stream.display.max_average_luminance = capabilities.GetMaxAverageLuminance();
-  stream.display.min_luminance = capabilities.GetMinLuminance();
-
-  m_processor = CAddonVideoProcessor::Create(stream);
+  if (m_expected && IsSameStream(m_expected->GetStream(), stream))
+    m_processor = std::move(m_expected);
+  else
+  {
+    if (m_expected)
+      CLog::LogF(LOGINFO, "the first picture differs from the expected one");
+    m_expected.reset();
+    m_processor = CAddonVideoProcessor::Create(stream);
+  }
   if (!m_processor)
     return false;
 
@@ -428,11 +518,7 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecProcessor::Fetch()
   if (ret == VC_PICTURE)
   {
     source->id = ++m_lastId;
-    // Renderers guess an unknown matrix from the size, which the add-on can change
-    VideoPicture& picture = source->picture;
-    if (picture.color_space == AVCOL_SPC_UNSPECIFIED)
-      picture.color_space =
-          picture.iWidth > 1024 || picture.iHeight >= 600 ? AVCOL_SPC_BT709 : AVCOL_SPC_BT470BG;
+    SetUnknownMatrix(source->picture);
     m_next = std::move(source);
   }
   return ret;
