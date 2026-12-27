@@ -14,6 +14,7 @@
 #include "cores/VideoPlayer/DVDCodecs/DVDFactoryCodec.h"
 #include "cores/VideoPlayer/Interface/DemuxPacket.h"
 #include "rendering/RenderSystemTypes.h"
+#include "utils/HDRCapabilities.h"
 #include "windowing/GraphicContext.h"
 #include "windowing/WinSystem.h"
 #if defined(TARGET_LINUX) || defined(TARGET_FREEBSD)
@@ -22,7 +23,6 @@
 
 #include <algorithm>
 #include <climits>
-#include <cstring>
 #include <utility>
 
 extern "C"
@@ -41,10 +41,22 @@ VIDEO_PROCESSOR_COLOR GetColor(const VideoPicture& picture)
       picture.color_range ? INPUTSTREAM_COLORRANGE_FULLRANGE : INPUTSTREAM_COLORRANGE_LIMITED;
   color.primaries = static_cast<INPUTSTREAM_COLORPRIMARIES>(picture.color_primaries);
   color.transfer = static_cast<INPUTSTREAM_COLORTRC>(picture.color_transfer);
-  if (picture.hasDisplayMetadata && picture.displayMetadata.has_luminance)
+  const AVMasteringDisplayMetadata& display = picture.displayMetadata;
+  if (picture.hasDisplayMetadata && display.has_primaries)
   {
-    color.max_luminance = static_cast<float>(av_q2d(picture.displayMetadata.max_luminance));
-    color.min_luminance = static_cast<float>(av_q2d(picture.displayMetadata.min_luminance));
+    color.mastering.primary_r_chromaticity_x = av_q2d(display.display_primaries[0][0]);
+    color.mastering.primary_r_chromaticity_y = av_q2d(display.display_primaries[0][1]);
+    color.mastering.primary_g_chromaticity_x = av_q2d(display.display_primaries[1][0]);
+    color.mastering.primary_g_chromaticity_y = av_q2d(display.display_primaries[1][1]);
+    color.mastering.primary_b_chromaticity_x = av_q2d(display.display_primaries[2][0]);
+    color.mastering.primary_b_chromaticity_y = av_q2d(display.display_primaries[2][1]);
+    color.mastering.white_point_chromaticity_x = av_q2d(display.white_point[0]);
+    color.mastering.white_point_chromaticity_y = av_q2d(display.white_point[1]);
+  }
+  if (picture.hasDisplayMetadata && display.has_luminance)
+  {
+    color.mastering.luminance_max = av_q2d(display.max_luminance);
+    color.mastering.luminance_min = av_q2d(display.min_luminance);
   }
   if (picture.hasLightMetadata)
   {
@@ -70,11 +82,22 @@ void SetColor(VideoPicture& picture, const VIDEO_PROCESSOR_COLOR& color)
   picture.hdrTypeAlt = StreamHdrType::HDR_TYPE_NONE;
   picture.doviRpu.reset();
 
-  // The primaries of the mastering display stay those of the source
-  picture.hasDisplayMetadata = pq && (picture.hasDisplayMetadata || color.max_luminance > 0.0f);
-  picture.displayMetadata.has_luminance = color.max_luminance > 0.0f;
-  picture.displayMetadata.max_luminance = av_d2q(color.max_luminance, INT_MAX);
-  picture.displayMetadata.min_luminance = av_d2q(color.min_luminance, INT_MAX);
+  const INPUTSTREAM_MASTERING_METADATA& mastering = color.mastering;
+  AVMasteringDisplayMetadata& display = picture.displayMetadata;
+  display = {};
+  display.has_primaries = pq && mastering.primary_r_chromaticity_x > 0.0;
+  display.display_primaries[0][0] = av_d2q(mastering.primary_r_chromaticity_x, INT_MAX);
+  display.display_primaries[0][1] = av_d2q(mastering.primary_r_chromaticity_y, INT_MAX);
+  display.display_primaries[1][0] = av_d2q(mastering.primary_g_chromaticity_x, INT_MAX);
+  display.display_primaries[1][1] = av_d2q(mastering.primary_g_chromaticity_y, INT_MAX);
+  display.display_primaries[2][0] = av_d2q(mastering.primary_b_chromaticity_x, INT_MAX);
+  display.display_primaries[2][1] = av_d2q(mastering.primary_b_chromaticity_y, INT_MAX);
+  display.white_point[0] = av_d2q(mastering.white_point_chromaticity_x, INT_MAX);
+  display.white_point[1] = av_d2q(mastering.white_point_chromaticity_y, INT_MAX);
+  display.has_luminance = pq && mastering.luminance_max > 0.0;
+  display.max_luminance = av_d2q(mastering.luminance_max, INT_MAX);
+  display.min_luminance = av_d2q(mastering.luminance_min, INT_MAX);
+  picture.hasDisplayMetadata = display.has_primaries || display.has_luminance;
   picture.hasLightMetadata = pq && color.max_cll > 0;
   picture.lightMetadata.MaxCLL = color.max_cll;
   picture.lightMetadata.MaxFALL = color.max_fall;
@@ -119,6 +142,7 @@ bool CDVDVideoCodecProcessor::Open(CDVDStreamInfo& hints, CDVDCodecOptions& opti
 
   m_name = std::string(m_decoder->GetName()) + "+processor";
   m_codec = avcodec_get_name(hints.codec);
+  m_extraData = hints.extradata;
   m_stereoMode = hints.stereo_mode;
   if (hints.fpsrate > 0 && hints.fpsscale > 0)
     m_sourceFps = static_cast<double>(hints.fpsrate) / hints.fpsscale;
@@ -190,7 +214,7 @@ unsigned CDVDVideoCodecProcessor::GetAllowedReferences()
 
 double CDVDVideoCodecProcessor::GetOutputFps() const
 {
-  return m_schedule ? m_processor->GetOutput().fps : 0.0;
+  return m_schedule ? m_processor->GetOutput().format.fps : 0.0;
 }
 
 VIDEO_PROCESSOR_STEREO CDVDVideoCodecProcessor::GetStereo(const VideoPicture& picture) const
@@ -239,9 +263,9 @@ bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
     return m_processor != nullptr;
 
   VIDEO_PROCESSOR_STREAM stream = {};
-  stream.width = picture.iWidth;
-  stream.height = picture.iHeight;
-  stream.stereo = GetStereo(picture);
+  stream.decoded.width = picture.iWidth;
+  stream.decoded.height = picture.iHeight;
+  stream.decoded.stereo = GetStereo(picture);
   const bool supported = m_describe(picture, stream);
   // A dropped picture may have no data to tell by
   if (!supported && (picture.iFlags & DVP_FLAG_DROPPED))
@@ -257,27 +281,36 @@ bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
     return false;
 
   stream.codec = m_codec;
-  stream.fps = m_sourceFps;
-  const RESOLUTION_INFO mode = CServiceBroker::GetWinSystem()->GetGfxContext().GetResInfo();
-  stream.display = {static_cast<unsigned int>(mode.iScreenWidth),
-                    static_cast<unsigned int>(mode.iScreenHeight), mode.fRefreshRate,
-                    CServiceBroker::GetWinSystem()->IsHDRDisplay()};
-  stream.color = GetColor(picture);
+  stream.extra_data = m_extraData.GetData();
+  stream.extra_data_size = m_extraData.GetSize();
+  stream.decoded.fps = m_sourceFps;
+  stream.decoded.color = GetColor(picture);
+
+  const CWinSystemBase& winSystem = *CServiceBroker::GetWinSystem();
+  const RESOLUTION_INFO mode = winSystem.GetGfxContext().GetResInfo();
+  stream.display.width = static_cast<unsigned int>(mode.iScreenWidth);
+  stream.display.height = static_cast<unsigned int>(mode.iScreenHeight);
+  stream.display.fps = mode.fRefreshRate;
+  const CHDRCapabilities capabilities = winSystem.GetDisplayHDRCapabilities();
+  stream.display.max_luminance = capabilities.GetMaxLuminance();
+  stream.display.max_average_luminance = capabilities.GetMaxAverageLuminance();
+  stream.display.min_luminance = capabilities.GetMinLuminance();
 
   m_processor = CAddonVideoProcessor::Create(stream);
   if (!m_processor)
     return false;
 
-  const double fps = m_processor->GetOutput().fps;
-  if (m_sourceFps > 0.0 && fps > 0.0 && fps != m_sourceFps)
+  const double fps = m_processor->GetOutput().format.fps;
+  if (fps != m_sourceFps)
   {
     m_schedule.emplace(fps);
 #if defined(HAS_LIBAMCODEC)
     // The hardware decoder gives one full-resolution picture per eye. Keep the
     // pair in the queue, not each synthetic picture, to preserve its decoding lead.
-    m_displayClocked = stream.stereo == VIDEO_PROCESSOR_STEREO_LEFT_RIGHT &&
-                       stream.width == 2 * picture.iWidth &&
-                       m_processor->GetOutput().stereo == stream.stereo && fps > m_sourceFps;
+    m_displayClocked = stream.decoded.stereo == VIDEO_PROCESSOR_STEREO_LEFT_RIGHT &&
+                       stream.decoded.width == 2 * picture.iWidth &&
+                       m_processor->GetOutput().format.stereo == stream.decoded.stereo &&
+                       fps > m_sourceFps;
 #endif
   }
   return true;
@@ -291,7 +324,11 @@ void CDVDVideoCodecProcessor::Submit(const std::shared_ptr<VideoProcessorSource>
   buffer.GetPlanes(data);
   buffer.GetStrides(strides);
 
-  VIDEO_PROCESSOR_PICTURE picture = {source->id, source->picture.pts, {}};
+  VIDEO_PROCESSOR_PICTURE picture = {};
+  picture.id = source->id;
+  picture.pts = source->picture.pts;
+  picture.max_cll = source->GetMaxCll();
+  picture.max_fall = source->GetMaxFall();
   for (int i = 0; i < YuvImage::MAX_PLANES; ++i)
     picture.planes[i] = {data[i], strides[i], -1, 0, 0};
 
@@ -332,8 +369,8 @@ bool CDVDVideoCodecProcessor::IsPair() const
 
 void CDVDVideoCodecProcessor::Output(VideoPicture* picture)
 {
-  const VIDEO_PROCESSOR_STREAM& stream = m_processor->GetStream();
-  const VIDEO_PROCESSOR_OUTPUT& output = m_processor->GetOutput();
+  const VIDEO_PROCESSOR_FORMAT& decoded = m_processor->GetStream().decoded;
+  const VIDEO_PROCESSOR_FORMAT& output = m_processor->GetOutput().format;
 
   auto buffer = std::make_shared<CVideoBufferProcessed>();
   buffer->Acquire(buffer);
@@ -361,15 +398,15 @@ void CDVDVideoCodecProcessor::Output(VideoPicture* picture)
     picture->iRepeatPicture = 0;
   }
 
-  picture->iDisplayWidth = picture->iDisplayWidth * output.width / stream.width;
-  picture->iDisplayHeight = picture->iDisplayHeight * output.height / stream.height;
+  picture->iDisplayWidth = picture->iDisplayWidth * output.width / decoded.width;
+  picture->iDisplayHeight = picture->iDisplayHeight * output.height / decoded.height;
   picture->iWidth = output.width;
   picture->iHeight = output.height;
   if (output.stereo != m_stereo)
     picture->stereoMode = output.stereo == VIDEO_PROCESSOR_STEREO_LEFT_RIGHT   ? "left_right"
                           : output.stereo == VIDEO_PROCESSOR_STEREO_TOP_BOTTOM ? "top_bottom"
                                                                                : "mono";
-  if (std::memcmp(&output.color, &stream.color, sizeof(output.color)) != 0)
+  if (!CVideoProcessorChain::IsSameColor(output.color, decoded.color))
     SetColor(*picture, output.color);
   buffer->output.SetParams(*picture);
 }

@@ -72,6 +72,9 @@ bool CRendererVideoProcessorGLES::Describe(const VideoPicture& picture,
                                            VIDEO_PROCESSOR_STREAM& stream)
 {
   stream.graphics = VIDEO_PROCESSOR_GRAPHICS_GLES;
+#if !defined(HAS_LIBAMCODEC) // the graphics layer is SDR
+  stream.display.hdr = CServiceBroker::GetWinSystem()->IsHDRDisplaySettingEnabled();
+#endif
 
   auto* drm = dynamic_cast<CVideoBufferDRMPRIME*>(picture.videoBuffer);
   if (!drm)
@@ -89,8 +92,8 @@ bool CRendererVideoProcessorGLES::Describe(const VideoPicture& picture,
   // The decoder puts a pair of views side by side
   if (drm->GetWidth() == 2 * picture.iWidth)
   {
-    stream.width = drm->GetWidth();
-    stream.stereo = VIDEO_PROCESSOR_STEREO_LEFT_RIGHT;
+    stream.decoded.width = drm->GetWidth();
+    stream.decoded.stereo = VIDEO_PROCESSOR_STEREO_LEFT_RIGHT;
   }
 
   stream.layout = fourcc == DRM_FORMAT_YUV420 ? VIDEO_PROCESSOR_LAYOUT_PLANAR
@@ -155,8 +158,7 @@ bool CRendererVideoProcessorGLES::ConfigChanged(const VideoPicture& picture)
 #if defined(HAS_LIBAMCODEC)
 bool CRendererVideoProcessorGLES::HasOwnRate() const
 {
-  return m_processor &&
-         CAddonVideoProcessor::HasOwnRate(m_processor->GetStream(), m_processor->GetOutput());
+  return m_processor && m_processor->HasOwnRate();
 }
 #endif
 
@@ -223,24 +225,22 @@ bool CRendererVideoProcessorGLES::UploadTexture(int index)
     return false;
   const bool complete = !buffer->next || GetTextures(*buffer->next, next);
 
-  uintptr_t output[YuvImage::MAX_PLANES] = {};
   const double position = clocked ? m_clockPosition : buffer->position;
+  const bool endpoint = clocked && complete && buffer->next && position >= 0.999;
   // Even a failed add-on render can have submitted GPU reads of the source.
   m_rendered[index] = true;
+  VIDEO_PROCESSOR_TEXTURES output = endpoint ? next : current;
   const bool rendered =
       complete && m_processor->Render(current, buffer->next ? &next : nullptr, position, output);
   VerifyGLState();
-  const bool endpoint = clocked && complete && buffer->next && position >= 0.999;
-  if (!rendered)
-    std::ranges::copy(endpoint ? next.planes : current.planes, output);
   if (!m_planar)
-    output[2] = output[1];
+    output.planes[2] = output.planes[1];
   SetBufferColor(buf, rendered ? buffer->output
                                : endpoint ? buffer->next->picture : buffer->current->picture);
 
   for (int i = 0; i < YuvImage::MAX_PLANES; ++i)
   {
-    buf.fields[FIELD_FULL][i].id = static_cast<GLuint>(output[i]);
+    buf.fields[FIELD_FULL][i].id = static_cast<GLuint>(output.planes[i]);
     BindLinear(buf.fields[FIELD_FULL][i].id);
   }
   glBindTexture(GL_TEXTURE_2D, 0);
@@ -259,7 +259,7 @@ bool CRendererVideoProcessorGLES::UploadTexture(int index)
   {
     CLog::Log(LOGINFO,
               "Video processor source={:.3f} target={:.3f} mode={:.3f} draws/s={:.2f} originals={}",
-              m_processor->GetStream().fps, m_processor->GetOutput().fps,
+              m_processor->GetStream().decoded.fps, m_processor->GetOutput().format.fps,
               CServiceBroker::GetWinSystem()->GetGfxContext().GetFPS(), m_drawn / seconds,
               m_originals);
     m_sampleStart = now;
@@ -276,6 +276,8 @@ bool CRendererVideoProcessorGLES::GetTextures(const VideoProcessorSource& source
 {
   textures.id = source.id;
   textures.pts = source.picture.pts;
+  textures.max_cll = source.GetMaxCll();
+  textures.max_fall = source.GetMaxFall();
   textures.scale = m_textureBits > 8 ? 65535.0f / static_cast<float>((1 << m_textureBits) - 1) : 1;
 
   if (auto* drm = dynamic_cast<CVideoBufferDRMPRIME*>(source.picture.videoBuffer))

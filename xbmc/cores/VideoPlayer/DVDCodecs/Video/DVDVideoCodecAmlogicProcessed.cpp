@@ -341,13 +341,13 @@ bool CDVDVideoCodecAmlogicProcessed::IsWanted(const VideoPicture& picture) const
   stream.graphics = VIDEO_PROCESSOR_GRAPHICS_GLES;
   stream.layout = VIDEO_PROCESSOR_LAYOUT_PLANAR;
   stream.bit_depth = 8;
-  stream.width = m_mvc ? 2 * picture.iWidth : picture.iWidth;
-  stream.height = picture.iHeight;
+  stream.decoded.width = m_mvc ? 2 * picture.iWidth : picture.iWidth;
+  stream.decoded.height = picture.iHeight;
   if (m_mvc || m_hints.stereo_mode == "left_right" || m_hints.stereo_mode == "right_left")
-    stream.stereo = VIDEO_PROCESSOR_STEREO_LEFT_RIGHT;
+    stream.decoded.stereo = VIDEO_PROCESSOR_STEREO_LEFT_RIGHT;
   else if (m_hints.stereo_mode == "top_bottom" || m_hints.stereo_mode == "bottom_top")
-    stream.stereo = VIDEO_PROCESSOR_STEREO_TOP_BOTTOM;
-  stream.fps = DVD_TIME_BASE / m_duration;
+    stream.decoded.stereo = VIDEO_PROCESSOR_STEREO_TOP_BOTTOM;
+  stream.decoded.fps = DVD_TIME_BASE / m_duration;
   return CAddonVideoProcessor::Create(stream) != nullptr;
 }
 

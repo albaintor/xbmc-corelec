@@ -191,8 +191,8 @@
                                                       "addon-instance/inputstream/StreamCodec.h" \
                                                       "addon-instance/inputstream/StreamCrypto.h"
 
-#define ADDON_INSTANCE_VERSION_VIDEOPROCESSOR         "1.0.0"
-#define ADDON_INSTANCE_VERSION_VIDEOPROCESSOR_MIN     "1.0.0"
+#define ADDON_INSTANCE_VERSION_VIDEOPROCESSOR         "1.1.0"
+#define ADDON_INSTANCE_VERSION_VIDEOPROCESSOR_MIN     "1.1.0"
 #define ADDON_INSTANCE_VERSION_VIDEOPROCESSOR_XML_ID  "kodi.binary.instance.videoprocessor"
 #define ADDON_INSTANCE_VERSION_VIDEOPROCESSOR_DEPENDS "c-api/addon-instance/video_processor.h" \
                                                       "addon-instance/VideoProcessor.h"

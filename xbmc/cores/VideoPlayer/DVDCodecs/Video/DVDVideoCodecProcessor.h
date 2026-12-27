@@ -11,6 +11,7 @@
 #include "DVDVideoCodec.h"
 #include "VideoProcessorSchedule.h"
 #include "addons/kodi-dev-kit/include/kodi/c-api/addon-instance/video_processor.h"
+#include "cores/FFmpeg.h"
 #include "cores/VideoPlayer/Buffers/VideoBuffer.h"
 
 #include <cstdint>
@@ -28,12 +29,21 @@ struct VideoProcessorSource
 {
   VideoProcessorSource() { picture.Reset(); }
 
+  unsigned int GetMaxCll() const
+  {
+    return picture.hasLightMetadata ? picture.lightMetadata.MaxCLL : 0;
+  }
+  unsigned int GetMaxFall() const
+  {
+    return picture.hasLightMetadata ? picture.lightMetadata.MaxFALL : 0;
+  }
+
   VideoPicture picture;
   uint64_t id{0};
 };
 
 /*!
- * \brief A picture that the add-on renders when it is due.
+ * \brief A picture that the add-ons render when it is due.
  *
  * It is its own pool, which deletes it with the last reference.
  */
@@ -49,19 +59,19 @@ public:
   std::shared_ptr<const VideoProcessorSource> next; //!< not set when there is none
   double position{0.0};
   double displayClockDuration{0.0}; //!< source interval sampled by the display, 0 for scheduled outputs
-  VideoPicture output; //!< the parameters of what the add-on renders
+  VideoPicture output; //!< the parameters of what the add-ons render
 };
 
 /*!
- * \brief Puts the selected video processing add-on behind the decoder of a stream.
+ * \brief Puts the video processing add-ons behind the decoder of a stream.
  *
- * Pictures that the add-on or the renderer cannot process pass through unchanged.
+ * Pictures that the add-ons or the renderer cannot process pass through unchanged.
  */
 class CDVDVideoCodecProcessor : public CDVDVideoCodec
 {
 public:
   /*!
-   * \brief Set the graphics system, layout and depth of a picture.
+   * \brief Set the graphics system, layout and depth of a picture, and whether PQ can be shown.
    * \return false when the renderer cannot give its planes to an add-on
    */
   using Describe = bool (*)(const VideoPicture& picture, VIDEO_PROCESSOR_STREAM& stream);
@@ -108,10 +118,11 @@ private:
   std::unique_ptr<CDVDVideoCodec> m_decoder;
   std::string m_name;
   const char* m_codec{nullptr};
+  FFmpegExtraData m_extraData;
   std::string m_stereoMode;
   double m_sourceFps{0.0};
 
-  VideoProcessorSource m_format; //!< the picture that the add-on was last opened for
+  VideoProcessorSource m_format; //!< the picture that the add-ons were last opened for
   VIDEO_PROCESSOR_STEREO m_stereo{VIDEO_PROCESSOR_STEREO_NONE}; //!< and its 3D mode
   std::shared_ptr<CAddonVideoProcessor> m_processor;
   std::optional<CVideoProcessorSchedule> m_schedule; //!< set when the output rate differs
@@ -121,7 +132,7 @@ private:
   bool m_displayClocked{false};
   std::deque<VideoPicture> m_prefetched; //!< the outputs until enough of them are ahead
   bool m_started{false};
-  bool m_offered{false}; //!< the add-on has seen the packet that the decoder has no room for
+  bool m_offered{false}; //!< the add-ons have seen the packet that the decoder has no room for
   uint64_t m_lastId{0};
   bool m_interlaced{false};
   bool m_normalSpeed{true};

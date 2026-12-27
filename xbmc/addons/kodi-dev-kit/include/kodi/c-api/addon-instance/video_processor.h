@@ -12,6 +12,10 @@
 #include "../addon_base.h"
 #include "inputstream.h"
 
+// An addition that keeps add-ons working goes to the end of a structure that is passed by pointer
+// or of a function table, and raises ADDON_INSTANCE_VERSION_VIDEOPROCESSOR. Any other change also
+// raises ADDON_INSTANCE_VERSION_VIDEOPROCESSOR_MIN.
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -52,53 +56,64 @@ extern "C"
     enum INPUTSTREAM_COLORRANGE range;
     enum INPUTSTREAM_COLORPRIMARIES primaries;
     enum INPUTSTREAM_COLORTRC transfer;
-    float max_luminance; ///< of the mastering display, in cd/m2
-    float min_luminance;
+    struct INPUTSTREAM_MASTERING_METADATA mastering; ///< with the luminances in cd/m2
     unsigned int max_cll;
     unsigned int max_fall;
   } VIDEO_PROCESSOR_COLOR;
 
   /// @ingroup cpp_kodi_addon_videoprocessor
-  /// @brief The current mode of the display, to choose the output for.
+  /// @brief What the pictures before or after an add-on are like.
+  typedef struct VIDEO_PROCESSOR_FORMAT
+  {
+    unsigned int width;
+    unsigned int height;
+    enum VIDEO_PROCESSOR_STEREO stereo;
+    double fps; ///< 0 when unknown
+    struct VIDEO_PROCESSOR_COLOR color; ///< with the light levels of the first picture
+  } VIDEO_PROCESSOR_FORMAT;
+
+  /// @ingroup cpp_kodi_addon_videoprocessor
+  /// @brief The display in its current mode, to choose the output for.
+  ///
+  /// The luminances are those that it reports, in cd/m2, and 0 when unknown.
   typedef struct VIDEO_PROCESSOR_DISPLAY
   {
     unsigned int width;
     unsigned int height;
     double fps;
-    bool hdr;
+    bool hdr; ///< PQ output is shown as such, otherwise Kodi maps it to SDR
+    float max_luminance;
+    float max_average_luminance; ///< of a whole picture
+    float min_luminance;
   } VIDEO_PROCESSOR_DISPLAY;
 
   /// @ingroup cpp_kodi_addon_videoprocessor
-  /// @brief The source pictures.
+  /// @brief The stream and the place of the add-on in it.
   typedef struct VIDEO_PROCESSOR_STREAM
   {
     const char* codec; ///< as FFmpeg names it
+    const uint8_t* extra_data; ///< of the codec, valid during the call
+    size_t extra_data_size;
     enum VIDEO_PROCESSOR_GRAPHICS graphics;
     void* device; ///< of the graphics system, or NULL
-    enum VIDEO_PROCESSOR_LAYOUT layout;
+    enum VIDEO_PROCESSOR_LAYOUT layout; ///< the same for all add-ons, like the depth
     unsigned int bit_depth;
-    unsigned int width;
-    unsigned int height;
-    enum VIDEO_PROCESSOR_STEREO stereo;
-    double fps; ///< 0 when unknown
+    unsigned int index; ///< number of add-ons that process the pictures before this one
+    struct VIDEO_PROCESSOR_FORMAT decoded; ///< the pictures in memory
+    struct VIDEO_PROCESSOR_FORMAT input; ///< the textures, as the previous add-on leaves them
     struct VIDEO_PROCESSOR_DISPLAY display;
-    struct VIDEO_PROCESSOR_COLOR color; ///< with the light levels of the first picture
   } VIDEO_PROCESSOR_STREAM;
 
   /// @ingroup cpp_kodi_addon_videoprocessor
   /// @brief The pictures to render.
   typedef struct VIDEO_PROCESSOR_OUTPUT
   {
-    unsigned int width;
-    unsigned int height;
-    enum VIDEO_PROCESSOR_STEREO stereo;
-    double fps; ///< ignored when the rate of the source is unknown
-    struct VIDEO_PROCESSOR_COLOR color;
-    unsigned int prefetch; ///< source pictures to submit before the first output is shown
+    struct VIDEO_PROCESSOR_FORMAT format;
+    unsigned int prefetch; ///< decoded pictures to submit before the first output is shown
   } VIDEO_PROCESSOR_OUTPUT;
 
   /// @ingroup cpp_kodi_addon_videoprocessor
-  /// @brief The compressed data of a source picture.
+  /// @brief The compressed data of a decoded picture.
   typedef struct VIDEO_PROCESSOR_PACKET
   {
     const uint8_t* data;
@@ -107,10 +122,10 @@ extern "C"
   } VIDEO_PROCESSOR_PACKET;
 
   /// @ingroup cpp_kodi_addon_videoprocessor
-  /// @brief A source picture in memory.
+  /// @brief A decoded picture in memory.
   typedef struct VIDEO_PROCESSOR_PICTURE
   {
-    uint64_t id;
+    uint64_t id; ///< increases with each picture
     double pts; ///< in microseconds, or STREAM_NOPTS_VALUE
     struct
     {
@@ -120,16 +135,20 @@ extern "C"
       unsigned int dma_offset;
       uint64_t dma_modifier;
     } planes[3];
+    unsigned int max_cll; ///< of this picture, 0 when unknown
+    unsigned int max_fall;
   } VIDEO_PROCESSOR_PICTURE;
 
   /// @ingroup cpp_kodi_addon_videoprocessor
-  /// @brief A source picture on the GPU.
+  /// @brief A picture on the GPU.
   typedef struct VIDEO_PROCESSOR_TEXTURES
   {
-    uint64_t id;
+    uint64_t id; ///< of the decoded picture at or before it
     double pts;
     uintptr_t planes[3]; ///< as VIDEO_PROCESSOR_GRAPHICS says, with UV in red and green
     float scale; ///< brings the sampled values to 0..1
+    unsigned int max_cll; ///< of the decoded picture, 0 when unknown
+    unsigned int max_fall;
   } VIDEO_PROCESSOR_TEXTURES;
 
   struct AddonInstance_VideoProcessor;
@@ -148,7 +167,7 @@ extern "C"
                           const struct VIDEO_PROCESSOR_TEXTURES* current,
                           const struct VIDEO_PROCESSOR_TEXTURES* next,
                           double position,
-                          uintptr_t output[3]);
+                          struct VIDEO_PROCESSOR_TEXTURES* output);
     void(__cdecl* release_graphics)(const struct AddonInstance_VideoProcessor* instance);
   } KodiToAddonFuncTable_VideoProcessor;
 

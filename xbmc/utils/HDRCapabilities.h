@@ -36,6 +36,17 @@ public:
   void SetDolbyVisionTVLED() { m_dv_tv_led_mode = true; }
   void SetDolbyVisionPlayerLED() { m_dv_player_led_mode = true; }
 
+  //! Luminance in nits of the brightest light the display wants, or 0 if it
+  //! doesn't say
+  float GetMaxLuminance() const { return m_max_luminance; }
+  void SetMaxLuminance(float nits) { m_max_luminance = nits; }
+
+  //! Likewise of the brightest average of a picture, and of the darkest light
+  float GetMaxAverageLuminance() const { return m_max_average_luminance; }
+  void SetMaxAverageLuminance(float nits) { m_max_average_luminance = nits; }
+  float GetMinLuminance() const { return m_min_luminance; }
+  void SetMinLuminance(float nits) { m_min_luminance = nits; }
+
 private:
   bool m_hdr10 = false;
   bool m_hlg = false;
@@ -43,4 +54,7 @@ private:
   DolbyVisionFormat m_dolby_vision = DolbyVisionFormat::DOLBYVISION_TYPE_NONE;
   bool m_dv_tv_led_mode = false;
   bool m_dv_player_led_mode = false;
+  float m_max_luminance = 0.0f;
+  float m_max_average_luminance = 0.0f;
+  float m_min_luminance = 0.0f;
 };

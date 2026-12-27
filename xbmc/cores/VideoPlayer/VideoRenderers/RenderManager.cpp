@@ -1120,8 +1120,7 @@ RESOLUTION CRenderManager::ChooseResolution() const
   if (const auto* buffer = m_pConfigPicture ? dynamic_cast<const CVideoBufferProcessed*>(
                                                   m_pConfigPicture->videoBuffer)
                                             : nullptr)
-    ownRate = CAddonVideoProcessor::HasOwnRate(buffer->processor->GetStream(),
-                                               buffer->processor->GetOutput());
+    ownRate = buffer->processor->HasOwnRate();
   const auto choose = ownRate ? CResolutionUtils::ChooseProcessedResolution
                               : CResolutionUtils::ChooseBestResolution;
   return choose(m_fps, m_picture.iWidth, m_picture.iHeight, !m_picture.stereoMode.empty());

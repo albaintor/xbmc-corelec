@@ -26,63 +26,127 @@
 
 using namespace ADDON;
 
+namespace
+{
+bool NeedsMode(double decodedFps, const VIDEO_PROCESSOR_FORMAT& output)
+{
+  return output.stereo != VIDEO_PROCESSOR_STEREO_NONE ||
+         (decodedFps > 0.0 && std::abs(output.fps - 2.0 * decodedFps) < 0.01);
+}
+} // namespace
+
 std::vector<AddonInfoPtr> CAddonVideoProcessor::GetEnabled()
 {
   std::vector<AddonInfoPtr> addons;
   CServiceBroker::GetAddonMgr().GetAddonInfos(addons, true, AddonType::VIDEOPROCESSOR);
-  const std::string preferred = CServiceBroker::GetSettingsComponent()->GetSettings()->GetString(
+  const std::string first = CServiceBroker::GetSettingsComponent()->GetSettings()->GetString(
       CSettings::SETTING_VIDEOPLAYER_VIDEOPROCESSOR);
-  std::ranges::stable_partition(addons, [&preferred](const AddonInfoPtr& addon)
-                                { return addon->ID() == preferred; });
+  std::ranges::stable_partition(addons, [&first](const AddonInfoPtr& addon)
+                                { return addon->ID() == first; });
   return addons;
 }
 
 std::shared_ptr<CAddonVideoProcessor> CAddonVideoProcessor::Create(
     const VIDEO_PROCESSOR_STREAM& stream)
 {
+  auto processor = std::make_shared<CAddonVideoProcessor>(stream);
   for (const AddonInfoPtr& info : GetEnabled())
-  {
-    auto processor = std::make_shared<CAddonVideoProcessor>(info, stream);
-    const bool opened = processor->Open();
-    const VIDEO_PROCESSOR_OUTPUT& output = processor->GetOutput();
-    CLog::LogF(LOGINFO, "{} {} {}x{} {} bit at {:.3f} fps, output {}x{} at {:.3f} fps", info->ID(),
-               opened ? "processes" : "does not process", stream.width, stream.height,
-               stream.bit_depth, stream.fps, output.width, output.height, output.fps);
-    if (opened)
-      return processor;
-  }
-  return nullptr;
+    processor->Open(info);
+  return processor->m_instances.empty() ? nullptr : processor;
 }
 
-CAddonVideoProcessor::CAddonVideoProcessor(const AddonInfoPtr& addonInfo,
-                                           const VIDEO_PROCESSOR_STREAM& stream)
-  : IAddonInstanceHandler(ADDON_INSTANCE_VIDEOPROCESSOR, addonInfo),
-    m_stream(stream),
-    m_output{stream.width, stream.height, stream.stereo, stream.fps, stream.color, 0}
+CAddonVideoProcessor::CAddonVideoProcessor(const VIDEO_PROCESSOR_STREAM& stream)
+  : m_stream(stream),
+    m_output{stream.decoded, 0},
+    m_chain(stream.layout)
+{
+}
+
+void CAddonVideoProcessor::Open(const AddonInfoPtr& info)
+{
+  VIDEO_PROCESSOR_STREAM stream = m_stream;
+  stream.index = static_cast<unsigned int>(m_instances.size());
+  stream.input = m_output.format;
+  VIDEO_PROCESSOR_OUTPUT output = {m_output.format, 0};
+
+  auto instance = std::make_unique<CInstance>(info);
+  const bool opened = instance->Open(stream, output);
+  CLog::LogF(LOGINFO, "{} {} {}x{} {} bit at {:.3f} fps, output {}x{} at {:.3f} fps", info->ID(),
+             opened ? "processes" : "does not process", stream.input.width, stream.input.height,
+             stream.bit_depth, stream.input.fps, output.format.width, output.format.height,
+             output.format.fps);
+  if (!opened)
+    return;
+
+  m_chain.Add(instance->Get(), stream.input, output.format);
+  m_output = {output.format, std::max(m_output.prefetch, output.prefetch)};
+  m_instances.emplace_back(std::move(instance));
+}
+
+bool CAddonVideoProcessor::HasOwnRate() const
+{
+  return NeedsMode(m_stream.decoded.fps, m_output.format);
+}
+
+void CAddonVideoProcessor::Reset()
+{
+  for (const auto& instance : m_instances)
+    instance->Reset();
+}
+
+bool CAddonVideoProcessor::Decode(const VIDEO_PROCESSOR_PACKET& packet)
+{
+  bool wanted = true;
+  for (const auto& instance : m_instances)
+    wanted &= instance->Decode(packet);
+  return wanted;
+}
+
+void CAddonVideoProcessor::Submit(const VIDEO_PROCESSOR_PICTURE& picture,
+                                  const std::shared_ptr<const void>& source)
+{
+  for (const auto& instance : m_instances)
+    instance->Submit(picture, source);
+}
+
+void CAddonVideoProcessor::ReleaseGraphics()
+{
+  m_chain.Clear();
+  for (const auto& instance : m_instances)
+    instance->ReleaseGraphics();
+}
+
+CAddonVideoProcessor::CInstance::CInstance(const AddonInfoPtr& addonInfo)
+  : IAddonInstanceHandler(ADDON_INSTANCE_VIDEOPROCESSOR, addonInfo)
 {
   m_ifc.videoprocessor = &m_instance;
 }
 
-CAddonVideoProcessor::~CAddonVideoProcessor()
+CAddonVideoProcessor::CInstance::~CInstance()
 {
   DestroyInstance();
 }
 
-bool CAddonVideoProcessor::Open()
+bool CAddonVideoProcessor::CInstance::Open(const VIDEO_PROCESSOR_STREAM& stream,
+                                           VIDEO_PROCESSOR_OUTPUT& output)
 {
-  return CreateInstance() == ADDON_STATUS_OK && m_toAddon.open(&m_instance, &m_stream, &m_output) &&
-         m_output.width > 0 && m_output.height > 0;
+  m_decodedFps = stream.decoded.fps;
+  if (CreateInstance() != ADDON_STATUS_OK || !m_toAddon.open(&m_instance, &stream, &output) ||
+      output.format.width == 0 || output.format.height == 0)
+    return false;
+
+  if (stream.input.fps <= 0.0 || output.format.fps <= 0.0)
+    output.format.fps = stream.input.fps;
+
+  if (output.format.fps == stream.input.fps || stream.input.fps == stream.decoded.fps)
+    return true;
+
+  CLog::LogF(LOGWARNING, "{} cannot change the rate after another add-on", ID());
+  return false;
 }
 
-bool CAddonVideoProcessor::HasOwnRate(const VIDEO_PROCESSOR_STREAM& stream,
-                                      const VIDEO_PROCESSOR_OUTPUT& output)
-{
-  return output.stereo != VIDEO_PROCESSOR_STEREO_NONE ||
-         (stream.fps > 0.0 && std::abs(output.fps - 2.0 * stream.fps) < 0.01);
-}
-
-double CAddonVideoProcessor::GetDisplayFps(KODI_HANDLE processor,
-                                           const VIDEO_PROCESSOR_OUTPUT* output)
+double CAddonVideoProcessor::CInstance::GetDisplayFps(KODI_HANDLE instance,
+                                                      const VIDEO_PROCESSOR_OUTPUT* output)
 {
   const CGraphicContext& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();
   if (!gfx.IsFullScreenRoot() ||
@@ -90,19 +154,19 @@ double CAddonVideoProcessor::GetDisplayFps(KODI_HANDLE processor,
           CSettings::SETTING_VIDEOPLAYER_ADJUSTREFRESHRATE) == ADJUST_REFRESHRATE_OFF)
     return gfx.GetFPS();
 
-  const VIDEO_PROCESSOR_STREAM& stream = static_cast<CAddonVideoProcessor*>(processor)->m_stream;
+  const VIDEO_PROCESSOR_FORMAT& format = output->format;
+  const bool is3D = format.stereo != VIDEO_PROCESSOR_STEREO_NONE;
   const RESOLUTION res =
-      HasOwnRate(stream, *output)
-          ? CResolutionUtils::ChooseProcessedResolution(
-                static_cast<float>(output->fps), output->width, output->height,
-                output->stereo != VIDEO_PROCESSOR_STEREO_NONE)
-          : CResolutionUtils::ChooseBestResolution(static_cast<float>(output->fps), output->width,
-                                                   output->height, false);
+      NeedsMode(static_cast<CInstance*>(instance)->m_decodedFps, format)
+          ? CResolutionUtils::ChooseProcessedResolution(static_cast<float>(format.fps),
+                                                        format.width, format.height, is3D)
+          : CResolutionUtils::ChooseBestResolution(static_cast<float>(format.fps), format.width,
+                                                   format.height, is3D);
   return gfx.GetResInfo(res).fRefreshRate;
 }
 
-void CAddonVideoProcessor::Submit(const VIDEO_PROCESSOR_PICTURE& picture,
-                                  std::shared_ptr<const void> source)
+void CAddonVideoProcessor::CInstance::Submit(const VIDEO_PROCESSOR_PICTURE& picture,
+                                             std::shared_ptr<const void> source)
 {
   // The add-on can be done with it before this call returns
   {
@@ -113,9 +177,9 @@ void CAddonVideoProcessor::Submit(const VIDEO_PROCESSOR_PICTURE& picture,
     ReleasePicture(this, picture.id);
 }
 
-void CAddonVideoProcessor::ReleasePicture(KODI_HANDLE processor, uint64_t id)
+void CAddonVideoProcessor::CInstance::ReleasePicture(KODI_HANDLE instance, uint64_t id)
 {
-  auto* self = static_cast<CAddonVideoProcessor*>(processor);
+  auto* self = static_cast<CInstance*>(instance);
   std::shared_ptr<const void> source; // released without the lock
   std::lock_guard lock(self->m_keptMutex);
   if (const auto kept = self->m_kept.find(id); kept != self->m_kept.end())
@@ -123,13 +187,4 @@ void CAddonVideoProcessor::ReleasePicture(KODI_HANDLE processor, uint64_t id)
     source = std::move(kept->second);
     self->m_kept.erase(kept);
   }
-}
-
-bool CAddonVideoProcessor::Render(const VIDEO_PROCESSOR_TEXTURES& current,
-                                  const VIDEO_PROCESSOR_TEXTURES* next,
-                                  double position,
-                                  uintptr_t (&output)[3])
-{
-  return m_toAddon.render(&m_instance, &current, next, position, output) && output[0] &&
-         output[1] && (output[2] || m_stream.layout != VIDEO_PROCESSOR_LAYOUT_PLANAR);
 }

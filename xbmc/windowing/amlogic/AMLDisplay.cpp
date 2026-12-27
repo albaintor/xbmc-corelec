@@ -22,6 +22,8 @@
 #include "utils/RegExp.h"
 #include "windowing/GraphicContext.h"
 
+#include <cmath>
+
 namespace
 {
 constexpr float FractionalRate(float rate)
@@ -1075,6 +1077,26 @@ void CAMLDisplay::aml_refresh_display_caps()
 
   if (dv_cap & LL_YCbCr_422_12BIT)
     caps.SetDolbyVisionPlayerLED();
+
+  // The driver gives the code values of the EDID, see CTA-861.3
+  if (CSysfsPath hdrCap{"/sys/class/amhdmitx/amhdmitx0/hdr_cap"}; hdrCap.Exists())
+  {
+    const std::string values = hdrCap.Get<std::string>().value_or("");
+    const size_t pos = values.find("Luminance Data");
+    int max = 0, average = 0, min = 0;
+    if (pos != std::string::npos &&
+        sscanf(values.c_str() + pos, "Luminance Data Max: %d Avg: %d Min: %d", &max, &average,
+               &min) == 3)
+    {
+      if (max > 0)
+        caps.SetMaxLuminance(50.0f * std::exp2(max / 32.0f));
+      if (average > 0)
+        caps.SetMaxAverageLuminance(50.0f * std::exp2(average / 32.0f));
+      caps.SetMinLuminance(caps.GetMaxLuminance() * min * min / (255.0f * 255.0f * 100.0f));
+      CLog::Log(LOGDEBUG, "AMLUtils: display wants {:.4f} to {:.0f} cd/m2, {:.0f} on average",
+                caps.GetMinLuminance(), caps.GetMaxLuminance(), caps.GetMaxAverageLuminance());
+    }
+  }
 
   m_hdr_caps = caps;
 

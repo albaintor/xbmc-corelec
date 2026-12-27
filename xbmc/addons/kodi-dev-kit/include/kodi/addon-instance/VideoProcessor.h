@@ -27,9 +27,13 @@ namespace addon
 /// `kodi.videoprocessor` as extension point in its `addon.xml`.
 ///
 /// Kodi keeps decoding, timestamps, A/V sync, the conversion to RGB and
-/// composition. One instance is created for each format of a video stream. The
-/// enabled add-ons are asked in turn, and the first whose @ref Open returns true
-/// processes the stream alone.
+/// composition. One instance is created for each format of a video stream.
+///
+/// The enabled add-ons are asked in turn, and those whose @ref Open returns true
+/// form a chain: @ref Render gets the pictures that the add-on before it has
+/// rendered. @ref Decode and @ref Submit give the decoded pictures to all of
+/// them, for analysis ahead of time. An add-on that shows these instead of its
+/// textures has to be the first one. One add-on of a chain can change the rate.
 ///
 /// @ref Render and @ref ReleaseGraphics are called on the render thread, where
 /// the add-on restores the graphics state that it changes, and the others on the
@@ -56,10 +60,12 @@ public:
   /// @ingroup cpp_kodi_addon_videoprocessor
   /// @brief Decide whether the stream is processed, and how.
   ///
-  /// @param[in] stream The source pictures
-  /// @param[in,out] output The pictures to render, the same as the source on
-  ///                       entry. Kodi sets up the display for them.
-  /// @return false to leave this stream to the next add-on, or unprocessed
+  /// @param[in] stream The pictures to process
+  /// @param[in,out] output The pictures to render, the same as the input on
+  ///                       entry. Kodi sets up the display for those of the last
+  ///                       add-on. The rate has to stay when it is unknown, and
+  ///                       when it already differs from the decoded pictures.
+  /// @return false to leave the pictures as they are
   ///
   virtual bool Open(const VIDEO_PROCESSOR_STREAM& stream, VIDEO_PROCESSOR_OUTPUT& output) = 0;
   //----------------------------------------------------------------------------
@@ -73,7 +79,7 @@ public:
 
   //============================================================================
   /// @ingroup cpp_kodi_addon_videoprocessor
-  /// @brief The compressed data of a source picture, in decoding order.
+  /// @brief The compressed data of a decoded picture, in decoding order.
   ///
   /// Only needed for metadata that Kodi does not provide, or to catch up when the
   /// decoder is too slow for the stream.
@@ -86,7 +92,7 @@ public:
 
   //============================================================================
   /// @ingroup cpp_kodi_addon_videoprocessor
-  /// @brief A new source picture, ahead of its presentation.
+  /// @brief A new decoded picture, ahead of its presentation.
   ///
   /// Only needed for work outside of the GPU or longer than a refresh, such as
   /// inference on a neural engine. @ref Render may be called before it is done.
@@ -102,19 +108,23 @@ public:
   /// @ingroup cpp_kodi_addon_videoprocessor
   /// @brief Render one output picture.
   ///
-  /// @param[in] current The source picture at or before the output picture
-  /// @param[in] next The one after it when the output rate differs from the
-  ///                 source, or nullptr at a discontinuity and in trick play
-  /// @param[in] position 0 at the current picture, towards 1 at the next one
-  /// @param[out] output Textures for the planes of the source layout,
-  ///                    of any size, with values as 0..1, until the next call
-  /// @return false to show the current picture unprocessed. Kodi cannot do so when
-  ///         the output is PQ and the source is not.
+  /// @param[in] current The input picture at or before the output picture
+  /// @param[in] next The one after it when this add-on changes the rate, or
+  ///                 nullptr at a discontinuity and in trick play
+  /// @param[in] position From 0 at the current picture to 1 at the next one
+  /// @param[in,out] output The planes have to be set, to textures for the planes
+  ///                       of the source layout, of any size, with values as
+  ///                       0..1. They stay unchanged until the second next call,
+  ///                       or the next one when this add-on changes the rate.
+  /// @return false to leave the current picture as it is, or the next one at
+  ///         position 1. When the output has another format, Kodi then shows the
+  ///         decoded picture, which it cannot do when the output is PQ and the
+  ///         source is not.
   ///
   virtual bool Render(const VIDEO_PROCESSOR_TEXTURES& current,
                       const VIDEO_PROCESSOR_TEXTURES* next,
                       double position,
-                      uintptr_t* output) = 0;
+                      VIDEO_PROCESSOR_TEXTURES& output) = 0;
   //----------------------------------------------------------------------------
 
   //============================================================================
@@ -176,9 +186,9 @@ private:
                            const VIDEO_PROCESSOR_TEXTURES* current,
                            const VIDEO_PROCESSOR_TEXTURES* next,
                            double position,
-                           uintptr_t output[3])
+                           VIDEO_PROCESSOR_TEXTURES* output)
   {
-    return Get(instance).Render(*current, next, position, output);
+    return Get(instance).Render(*current, next, position, *output);
   }
 
   static void ADDON_ReleaseGraphics(const AddonInstance_VideoProcessor* instance)

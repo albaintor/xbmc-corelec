@@ -23,6 +23,7 @@ if(TARGET ${APP_NAME_LC}::AML)
                       DVDVideoCodecAmlogic.h
                       DVDVideoCodecAmlogicProcessed.h
                       DVDVideoCodecProcessor.h
+                      VideoProcessorChain.h
                       VideoProcessorSchedule.h)
 endif()
 
@@ -59,6 +60,7 @@ if(("gbm" IN_LIST CORE_PLATFORM_NAME_LC OR "wayland" IN_LIST CORE_PLATFORM_NAME_
   list(APPEND HEADERS AddonVideoProcessor.h
                       DVDVideoCodecDRMPRIME.h
                       DVDVideoCodecProcessor.h
+                      VideoProcessorChain.h
                       VideoProcessorSchedule.h)
 endif()
 

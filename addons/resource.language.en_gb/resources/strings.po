@@ -26271,14 +26271,14 @@ msgctxt "#40870"
 msgid "Video processing"
 msgstr ""
 
-#. Label of the setting for the video processing add-on to ask first
+#. Label of the setting for the video processing add-on that comes before the others
 #: system/settings/settings.xml
 msgctxt "#40871"
-msgid "Preferred video processing add-on"
+msgid "First video processing add-on"
 msgstr ""
 
-#. Description of setting with label #40871 "Preferred video processing add-on"
+#. Description of setting with label #40871 "First video processing add-on"
 #: system/settings/settings.xml
 msgctxt "#40872"
-msgid "Video processing add-ons change video before it is shown, for example to interpolate motion. When several are enabled, the first one that accepts a video processes it. This one is asked before the others. Each add-on has its own settings."
+msgid "Video processing add-ons change video before it is shown, for example to interpolate motion. When several are enabled, each one that accepts a video gets the pictures of the one before it. This one comes first. Each add-on has its own settings."
 msgstr ""
