@@ -196,6 +196,13 @@ void CRendererVideoProcessorGLES::DeleteTexture(int index)
     plane.id = 0;
 }
 
+void CRendererVideoProcessorGLES::SetProcessorPresentation(int index, double position, uint64_t tick)
+{
+  m_clockIndex = index;
+  m_clockPosition = position;
+  m_clockTick = tick;
+}
+
 bool CRendererVideoProcessorGLES::UploadTexture(int index)
 {
   CPictureBuffer& buf = m_buffers[index];
@@ -206,7 +213,8 @@ bool CRendererVideoProcessorGLES::UploadTexture(int index)
   CalculateTextureSourceRects(index, YuvImage::MAX_PLANES);
 
   // Shown again, for the other eye or while paused
-  if (buf.loaded && m_renderedIndex == index)
+  const bool clocked = buffer->displayClockDuration > 0.0 && m_clockIndex == index;
+  if (buf.loaded && m_renderedIndex == index && (!clocked || m_renderedTick == m_clockTick))
     return true;
 
   VIDEO_PROCESSOR_TEXTURES current = {};
@@ -216,14 +224,19 @@ bool CRendererVideoProcessorGLES::UploadTexture(int index)
   const bool complete = !buffer->next || GetTextures(*buffer->next, next);
 
   uintptr_t output[YuvImage::MAX_PLANES] = {};
-  const bool rendered = complete && m_processor->Render(current, buffer->next ? &next : nullptr,
-                                                        buffer->position, output);
+  const double position = clocked ? m_clockPosition : buffer->position;
+  // Even a failed add-on render can have submitted GPU reads of the source.
+  m_rendered[index] = true;
+  const bool rendered =
+      complete && m_processor->Render(current, buffer->next ? &next : nullptr, position, output);
   VerifyGLState();
+  const bool endpoint = clocked && complete && buffer->next && position >= 0.999;
   if (!rendered)
-    std::ranges::copy(current.planes, output);
+    std::ranges::copy(endpoint ? next.planes : current.planes, output);
   if (!m_planar)
     output[2] = output[1];
-  SetBufferColor(buf, rendered ? buffer->output : buffer->current->picture);
+  SetBufferColor(buf, rendered ? buffer->output
+                               : endpoint ? buffer->next->picture : buffer->current->picture);
 
   for (int i = 0; i < YuvImage::MAX_PLANES; ++i)
   {
@@ -236,6 +249,7 @@ bool CRendererVideoProcessorGLES::UploadTexture(int index)
   buf.m_srcTextureBits = rendered ? 8 : m_textureBits;
   buf.loaded = true;
   m_renderedIndex = index;
+  m_renderedTick = clocked ? m_clockTick : 0;
   // Count each video output once, even when both eyes are drawn.
   const auto now = std::chrono::steady_clock::now();
   if (!m_drawn)
@@ -346,6 +360,10 @@ bool CRendererVideoProcessorGLES::NeedBuffer(int index)
 
 void CRendererVideoProcessorGLES::ReleaseBuffer(int index)
 {
+  if (m_renderedIndex == index)
+    m_renderedIndex = -1;
+  if (m_clockIndex == index)
+    m_clockIndex = -1;
   m_rendered[index] = false;
   if (m_fences[index])
     m_fences[index]->DestroyFence();

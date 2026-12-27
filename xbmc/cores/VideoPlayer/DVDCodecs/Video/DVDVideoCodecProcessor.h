@@ -48,6 +48,7 @@ public:
   std::shared_ptr<const VideoProcessorSource> current;
   std::shared_ptr<const VideoProcessorSource> next; //!< not set when there is none
   double position{0.0};
+  double displayClockDuration{0.0}; //!< source interval sampled by the display, 0 for scheduled outputs
   VideoPicture output; //!< the parameters of what the add-on renders
 };
 
@@ -117,6 +118,7 @@ private:
   std::shared_ptr<VideoProcessorSource> m_current;
   std::shared_ptr<VideoProcessorSource> m_next;
   bool m_paired{false};
+  bool m_displayClocked{false};
   std::deque<VideoPicture> m_prefetched; //!< the outputs until enough of them are ahead
   bool m_started{false};
   bool m_offered{false}; //!< the add-on has seen the packet that the decoder has no room for

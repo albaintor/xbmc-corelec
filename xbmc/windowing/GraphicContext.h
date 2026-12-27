@@ -168,6 +168,7 @@ public:
   RenderStereoView GetStereoView() { return m_stereoView; }
   void SetStereoMode(RenderStereoMode mode) { m_stereoMode = mode; }
   RenderStereoMode GetStereoMode() { return m_stereoMode; }
+  void SetFullSbs(bool enabled) { m_fullSbs = enabled; }
   void SetHDRType(StreamHdrType hdrType)  { m_hdrType = hdrType; }
   StreamHdrType GetHDRType()  { return m_hdrType; }
   void RestoreCameraPosition();
@@ -281,6 +282,8 @@ protected:
   RenderStereoView m_stereoView = RenderStereoView::OFF;
   RenderStereoMode m_stereoMode = RenderStereoMode::OFF;
   RenderStereoMode m_appliedStereoMode{RenderStereoMode::OFF};
+  bool m_fullSbs{false};
+  bool m_appliedFullSbs{false};
   StreamHdrType m_hdrType = StreamHdrType::HDR_TYPE_NONE;
 
   bool m_isTransferPQ{false};

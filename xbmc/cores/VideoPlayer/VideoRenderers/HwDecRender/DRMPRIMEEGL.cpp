@@ -204,6 +204,9 @@ bool CDRMPRIMETextureYUV::CanImport(EGLDisplay eglDisplay, const CVideoBufferDRM
     attribs.width = buffer.GetWidth() >> planeLayout.planeWidthShift[i];
     attribs.height = buffer.GetHeight() >> planeLayout.planeHeightShift[i];
     attribs.format = planeLayout.planeFourcc[i];
+#if defined(HAS_LIBAMCODEC)
+    attribs.preserve = layer.format == DRM_FORMAT_YUV420;
+#endif
     attribs.planes[0].fd = object.fd;
     attribs.planes[0].modifier = object.format_modifier;
     attribs.planes[0].offset = static_cast<int>(plane.offset);
@@ -305,6 +308,9 @@ bool CDRMPRIMETextureYUV::Import(CVideoBufferDRMPRIME* buffer)
     attribs.width = m_texWidth >> planeLayout.planeWidthShift[i];
     attribs.height = m_texHeight >> planeLayout.planeHeightShift[i];
     attribs.format = planeLayout.planeFourcc[i];
+#if defined(HAS_LIBAMCODEC)
+    attribs.preserve = layer.format == DRM_FORMAT_YUV420;
+#endif
     attribs.planes[0].fd = object.fd;
     attribs.planes[0].modifier = object.format_modifier;
     attribs.planes[0].offset = static_cast<int>(plane.offset);

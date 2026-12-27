@@ -182,6 +182,8 @@ unsigned CDVDVideoCodecProcessor::GetAllowedReferences()
 
   // The limit is for the pictures of the decoder, and several outputs use the same ones
   const unsigned allowed = m_decoder->GetAllowedReferences();
+  if (m_displayClocked)
+    return std::min(allowed, 6u);
   return m_schedule ? static_cast<unsigned>(allowed * std::max(1.0, GetOutputFps() / m_sourceFps))
                     : allowed;
 }
@@ -227,6 +229,7 @@ bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
   {
     m_interlaced = true;
     m_schedule.reset();
+    m_displayClocked = false;
   }
 
   if (m_interlaced || !picture.videoBuffer)
@@ -249,6 +252,7 @@ bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
   m_stereo = GetStereo(picture);
   m_processor.reset();
   m_schedule.reset();
+  m_displayClocked = false;
   if (!supported)
     return false;
 
@@ -266,7 +270,16 @@ bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
 
   const double fps = m_processor->GetOutput().fps;
   if (m_sourceFps > 0.0 && fps > 0.0 && fps != m_sourceFps)
+  {
     m_schedule.emplace(fps);
+#if defined(HAS_LIBAMCODEC)
+    // The hardware decoder gives one full-resolution picture per eye. Keep the
+    // pair in the queue, not each synthetic picture, to preserve its decoding lead.
+    m_displayClocked = stream.stereo == VIDEO_PROCESSOR_STEREO_LEFT_RIGHT &&
+                       stream.width == 2 * picture.iWidth &&
+                       m_processor->GetOutput().stereo == stream.stereo && fps > m_sourceFps;
+#endif
+  }
   return true;
 }
 
@@ -329,7 +342,16 @@ void CDVDVideoCodecProcessor::Output(VideoPicture* picture)
 
   picture->SetParams(m_current->picture);
   picture->videoBuffer = buffer.get();
-  if (m_paired)
+  if (m_displayClocked)
+  {
+    buffer->displayClockDuration = m_paired ? m_next->picture.pts - m_current->picture.pts
+                                            : DVD_TIME_BASE / m_sourceFps;
+    if (m_paired)
+      buffer->next = m_next;
+    picture->iDuration = buffer->displayClockDuration;
+    picture->iRepeatPicture = 0;
+  }
+  else if (m_paired)
   {
     buffer->next = m_next;
     buffer->position = m_schedule->Position(m_current->picture.pts, m_next->picture.pts);
@@ -457,6 +479,14 @@ CDVDVideoCodec::VCReturn CDVDVideoCodecProcessor::Process(VideoPicture* picture)
   {
     Output(picture);
     m_current.reset();
+    return VC_PICTURE;
+  }
+
+  if (m_displayClocked)
+  {
+    Output(picture);
+    m_current = std::move(m_next);
+    m_paired = false;
     return VC_PICTURE;
   }
 

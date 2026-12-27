@@ -41,6 +41,9 @@
 #include <memory>
 #include <mutex>
 #include <utility>
+#if defined(HAS_LIBAMCODEC)
+#include <unistd.h>
+#endif
 
 using namespace std::chrono_literals;
 
@@ -262,6 +265,19 @@ bool CRenderManager::Configure()
                 m_QueueSize, renderbuffers, m_NumberBuffers);
     }
 
+    const auto* processed = dynamic_cast<const CVideoBufferProcessed*>(m_pConfigPicture->videoBuffer);
+    m_displayClockedProcessor = processed && processed->displayClockDuration > 0.0;
+#if defined(HAS_LIBAMCODEC)
+    const bool fullSbs = m_displayClockedProcessor && m_pConfigPicture->iWidth >= 3840 &&
+                         access("/storage/.config/am9-half-sbs", F_OK) != 0;
+    CServiceBroker::GetWinSystem()->GetGfxContext().SetFullSbs(fullSbs);
+    if (m_displayClockedProcessor)
+      CLog::Log(LOGINFO, "Video processor display-clocked MVC {}x{} {:.3f} Hz buffers={} fullSBS={}",
+                m_pConfigPicture->iWidth, m_pConfigPicture->iHeight, m_fps, m_QueueSize, fullSbs);
+#endif
+    m_processorClock.Reset();
+    m_processorTicks = m_processorHeld = m_processorDrops = 0;
+
     m_pRenderer->SetBufferSize(m_QueueSize);
     m_pRenderer->Update();
 
@@ -403,7 +419,8 @@ void CRenderManager::FrameMove()
     }
     else
     {
-      PrepareNextStep();
+      if (!PrepareDisplayClockedFrame())
+        PrepareNextStep();
 
       // release all previous
       for (std::deque<int>::iterator it = m_discard.begin(); it != m_discard.end(); )
@@ -651,6 +668,9 @@ void CRenderManager::UnInit()
 
   m_captureBlit.reset();
   DeleteRenderer();
+#if defined(HAS_LIBAMCODEC)
+  CServiceBroker::GetWinSystem()->GetGfxContext().SetFullSbs(false);
+#endif
 
   m_renderState = STATE_UNCONFIGURED;
   m_clockSync.Reset();
@@ -687,6 +707,8 @@ bool CRenderManager::Flush(bool wait, bool saveBuffers)
 
       if (!m_pRenderer->Flush(saveBuffers))
       {
+        m_processorClock.Reset();
+        m_processorTicks = m_processorHeld = m_processorDrops = 0;
         m_queued.clear();
         m_discard.clear();
         m_free.clear();
@@ -1274,6 +1296,8 @@ bool CRenderManager::AddVideoPicture(const VideoPicture& picture, volatile std::
   m.presentfield = displayField;
   m.presentmethod = presentmethod;
   m.pts = picture.pts;
+  const auto* processed = dynamic_cast<const CVideoBufferProcessed*>(picture.videoBuffer);
+  m.processorDuration = processed ? processed->displayClockDuration : 0.0;
   m_queued.push_back(m_free.front());
   m_free.pop_front();
   m_playerPort->UpdateRenderBuffers(m_queued.size(), m_discard.size(), m_free.size());
@@ -1390,6 +1414,114 @@ int CRenderManager::WaitForBuffer(volatile std::atomic_bool& bStop,
 
   // return buffer level
   return level;
+}
+
+bool CRenderManager::PrepareDisplayClockedFrame()
+{
+  if (!m_displayClockedProcessor || m_dvdClock.GetClockSpeed() < 0.0)
+  {
+    m_processorClock.Reset();
+    return false;
+  }
+
+  const int head = m_queued.empty() ? m_presentsource : m_queued.front();
+  if (head < 0 || m_Queue[head].processorDuration <= 0.0 ||
+      (m_queued.empty() && head == m_offTimelineSource))
+    return false;
+  if (!m_showVideo && !m_forceNext)
+    return true;
+  if (!m_queued.empty())
+    m_presentTimer.Set(1000ms);
+
+  const bool commit = m_videoDelayCommit.exchange(false);
+  const int delay = m_videoDelay;
+  if (delay != m_appliedVideoDelay)
+  {
+    m_dvdClock.GetVsyncPhase().ShiftVsyncPhase(DVD_MSEC_TO_TIME(delay - m_appliedVideoDelay));
+    m_appliedVideoDelay = delay;
+  }
+  if (commit)
+    m_dvdClock.GetVsyncPhase().CommitVsyncShift();
+
+  const int active = m_presentsource;
+  const bool paused = m_dvdClock.IsPaused();
+  int epoch = 0;
+  double adjust = 0.0;
+  const double display = m_displayFps;
+  const double clock = display > 0.0 ? GetVsyncEdgeClock(epoch, adjust) : m_dvdClock.GetClock();
+  m_displayLatency = CalcDisplayLatency(head);
+  const double latency = m_displayLatency;
+  const double anchor = active >= 0 && active != m_offTimelineSource ? m_Queue[active].pts
+                                                                    : m_Queue[head].pts;
+  const uint64_t previousTick = m_processorClock.tick;
+  const double sample = m_processorClock.Sample(clock + latency, anchor,
+                                                 display > 0.0 ? display : m_fps, paused,
+                                                 m_forceNext);
+
+  int chosen = -1;
+  if (!paused || m_forceNext || active < 0)
+  {
+    for (int index : m_queued)
+    {
+      if (m_Queue[index].processorDuration <= 0.0 ||
+          (!m_forceNext && !VideoProcessorPairDue(m_Queue[index].pts, sample)))
+        break;
+      chosen = index;
+      if (m_forceNext)
+        break;
+    }
+  }
+  if (chosen >= 0)
+  {
+    while (m_queued.front() != chosen)
+    {
+      m_discard.push_back(m_queued.front());
+      m_queued.pop_front();
+      ++m_QueueSkip;
+      ++m_processorDrops;
+    }
+    if (m_presentsourcePast >= 0)
+    {
+      m_discard.push_back(m_presentsourcePast);
+      m_presentsourcePast = -1;
+    }
+    if (active >= 0)
+      m_discard.push_back(active);
+    m_presentsource = chosen;
+    m_queued.pop_front();
+    m_offTimelineSource = -1;
+    m_presentstep = PRESENT_FRAME;
+    m_presentevent.notifyAll();
+  }
+  else if (m_presentstep != PRESENT_FRAME)
+    m_presentstep = m_queued.empty() ? PRESENT_IDLE : PRESENT_READY;
+
+  if (m_presentsource < 0 || m_presentsource == m_offTimelineSource)
+    return true;
+  const auto& pair = m_Queue[m_presentsource];
+  const double end = pair.pts + pair.processorDuration;
+  m_pRenderer->SetProcessorPresentation(m_presentsource,
+                                        VideoProcessorPhase(sample, pair.pts, pair.processorDuration),
+                                        m_processorClock.tick);
+  m_presentpts = std::clamp(sample, pair.pts, end) - latency;
+  m_lateframes = 0;
+  if (m_displayReset)
+  {
+    m_displayReset = false;
+    m_QueueSkip = 0;
+  }
+  if (m_processorClock.tick != previousTick && !paused)
+  {
+    if (sample > end + 1000.0)
+      ++m_processorHeld;
+    if (++m_processorTicks == 300)
+    {
+      CLog::Log(LOGINFO, "Video processor display clock ticks={} held={} pairDrops={} queued={} mode={:.3f}",
+                m_processorTicks, m_processorHeld, m_processorDrops, m_queued.size(), display);
+      m_processorTicks = m_processorHeld = m_processorDrops = 0;
+    }
+  }
+  return true;
 }
 
 void CRenderManager::PrepareNextRender()
@@ -1623,6 +1755,8 @@ void CRenderManager::DiscardBuffer()
 
   m_startSource = -1;
   m_startShowsAlone = false;
+  m_processorClock.Reset();
+  m_processorTicks = m_processorHeld = m_processorDrops = 0;
   while(!m_queued.empty())
   {
     m_discard.push_back(m_queued.front());
@@ -1653,6 +1787,14 @@ void CRenderManager::CheckEnableClockSync()
   double diff = 1.0;
   int framesPerVsync = 1;
   const double displayFps = m_displayFps;
+
+  if (m_displayClockedProcessor && displayFps > 0.0)
+  {
+    UpdateDisplayPeriod(displayFps);
+    m_dvdClock.SetVsyncAdjust(0);
+    m_playerPort->UpdateClockSync(false);
+    return;
+  }
 
   if (m_fps != 0)
   {

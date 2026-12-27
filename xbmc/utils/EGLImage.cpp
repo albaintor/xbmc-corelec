@@ -119,10 +119,13 @@ CEGLImage::CEGLImage(EGLDisplay display)
 
 bool CEGLImage::CreateImage(EglAttrs imageAttrs)
 {
-  CEGLAttributes<22> attribs;
+  CEGLAttributes<23> attribs;
   attribs.Add({{EGL_WIDTH, imageAttrs.width},
                {EGL_HEIGHT, imageAttrs.height},
                {EGL_LINUX_DRM_FOURCC_EXT, static_cast<EGLint>(imageAttrs.format)}});
+
+  if (imageAttrs.preserve)
+    attribs.Add({{EGL_IMAGE_PRESERVED_KHR, EGL_TRUE}});
 
   if (imageAttrs.colorSpace != 0 && imageAttrs.colorRange != 0)
   {

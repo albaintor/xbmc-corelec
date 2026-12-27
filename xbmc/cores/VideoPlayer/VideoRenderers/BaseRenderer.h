@@ -113,6 +113,7 @@ public:
   virtual bool IsProcessed() const { return false; }
   //! \brief Whether they need a mode for their own rate, see ChooseProcessedResolution()
   virtual bool HasOwnRate() const { return false; }
+  virtual void SetProcessorPresentation(int index, double position, uint64_t tick) {}
   //! Milliseconds a stage after the release (a deinterlacer) holds the frame before the one at
   //! `index` until that one is released, known for the next frame to queue and the last queued
   virtual double GetPresentHold(int index) const { return 0.0; }

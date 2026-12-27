@@ -38,6 +38,7 @@ public:
     int colorSpace{0};
     int colorRange{0};
     std::array<EglPlane, MAX_NUM_PLANES> planes;
+    bool preserve{false};
   };
 
   explicit CEGLImage(EGLDisplay display);

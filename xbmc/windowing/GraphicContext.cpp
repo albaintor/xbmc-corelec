@@ -31,6 +31,26 @@
 
 using KODI::UTILS::COLOR::Color;
 
+#if defined(HAS_LIBAMCODEC)
+namespace
+{
+// Keep the two 1920-wide eyes on a 3840-wide timing. DRM can scale the
+// 1080 lines vertically without allocating a full 2160-line GUI surface.
+bool ExpandSbs(RESOLUTION_INFO& info, RenderStereoMode mode)
+{
+  if (mode != RenderStereoMode::SPLIT_VERTICAL || info.iScreenWidth != 3840 ||
+      info.iWidth != 1920 || info.iBlanking != 0)
+    return false;
+
+  info.iWidth *= 2;
+  info.Overscan.left *= 2;
+  info.Overscan.right *= 2;
+  info.fPixelRatio *= 0.5f;
+  return true;
+}
+} // namespace
+#endif
+
 CGraphicContext::CGraphicContext() = default;
 CGraphicContext::~CGraphicContext() = default;
 
@@ -458,9 +478,14 @@ void CGraphicContext::SetVideoResolutionInternal(RESOLUTION res, bool forceUpdat
   int origScreenHeight = m_iScreenHeight;
   float origFPSOverride = m_fFPSOverride;
   const RenderStereoMode origAppliedStereoMode = m_appliedStereoMode;
+  const bool origAppliedFullSbs = m_appliedFullSbs;
 
   UpdateInternalStateWithResolution(res);
   RESOLUTION_INFO info_org  = CDisplaySettings::GetInstance().GetResolutionInfo(res);
+#if defined(HAS_LIBAMCODEC)
+  if (m_appliedFullSbs)
+    ExpandSbs(info_org, m_appliedStereoMode);
+#endif
   const RenderStereoMode stereo_mode = CServiceBroker::GetWinSystem()->GetGfxContext().GetStereoMode();
 
   if (stereo_mode == RenderStereoMode::HARDWAREBASED)
@@ -502,6 +527,7 @@ void CGraphicContext::SetVideoResolutionInternal(RESOLUTION res, bool forceUpdat
     m_iScreenHeight = origScreenHeight;
     m_fFPSOverride = origFPSOverride;
     m_appliedStereoMode = origAppliedStereoMode;
+    m_appliedFullSbs = origAppliedFullSbs;
     if (IsValidResolution(lastRes))
     {
       m_Resolution = lastRes;
@@ -549,6 +575,10 @@ void CGraphicContext::ApplyVideoResolution(RESOLUTION res)
 
   // update anyone that relies on sizing information
   RESOLUTION_INFO info_org  = CDisplaySettings::GetInstance().GetResolutionInfo(res);
+#if defined(HAS_LIBAMCODEC)
+  if (m_appliedFullSbs)
+    ExpandSbs(info_org, m_appliedStereoMode);
+#endif
   CServiceBroker::GetInputManager().SetMouseResolution(info_org.iWidth, info_org.iHeight, 1, 1);
 
   // Only the windowing system calls this, and the mode it reports is already
@@ -563,6 +593,7 @@ void CGraphicContext::ApplyVideoResolution(RESOLUTION res)
 void CGraphicContext::UpdateInternalStateWithResolution(RESOLUTION res)
 {
   m_appliedStereoMode = m_stereoMode;
+  m_appliedFullSbs = m_fullSbs;
   RESOLUTION_INFO info_mod = GetResInfo(res);
 
   m_iScreenWidth = info_mod.iWidth;
@@ -641,6 +672,10 @@ void CGraphicContext::ApplyStateBlock()
 const RESOLUTION_INFO CGraphicContext::GetResInfo(RESOLUTION res) const
 {
   RESOLUTION_INFO info = CDisplaySettings::GetInstance().GetResolutionInfo(res);
+#if defined(HAS_LIBAMCODEC)
+  if (m_appliedFullSbs)
+    ExpandSbs(info, m_appliedStereoMode);
+#endif
 
   if (m_appliedStereoMode == RenderStereoMode::SPLIT_HORIZONTAL)
   {
@@ -691,6 +726,15 @@ void CGraphicContext::SetResInfo(RESOLUTION res, const RESOLUTION_INFO& info)
     curr.Overscan.left   = info.Overscan.left   * 2;
     curr.Overscan.right  = info.Overscan.right  * 2 + info.iBlanking;
     curr.fPixelRatio /= 2.0f;
+#if defined(HAS_LIBAMCODEC)
+    RESOLUTION_INFO scaled = curr;
+    if (m_appliedFullSbs && ExpandSbs(scaled, m_appliedStereoMode))
+    {
+      curr.Overscan.left /= 2;
+      curr.Overscan.right /= 2;
+      curr.fPixelRatio *= 2.0f;
+    }
+#endif
   }
 
   if (m_appliedStereoMode == RenderStereoMode::SPLIT_HORIZONTAL)

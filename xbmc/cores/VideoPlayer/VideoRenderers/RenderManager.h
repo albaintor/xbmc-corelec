@@ -10,6 +10,7 @@
 
 #include "DVDClock.h"
 #include "DebugRenderer.h"
+#include "VideoProcessorDisplayClock.h"
 #include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodec.h"
 #include "cores/VideoPlayer/VideoRenderers/BaseRenderer.h"
 #include "cores/VideoPlayer/VideoRenderers/OverlayRenderer.h"
@@ -170,6 +171,7 @@ protected:
   void PresentBlend(bool clear, DWORD flags, DWORD alpha);
 
   void PrepareNextStep();
+  bool PrepareDisplayClockedFrame();
   void PrepareNextRender();
   bool IsPresenting();
   bool IsGuiLayer();
@@ -281,7 +283,14 @@ protected:
     double         pts;
     EFIELDSYNC     presentfield;
     EPRESENTMETHOD presentmethod;
+    double processorDuration{0.0};
   } m_Queue[NUM_BUFFERS]{};
+
+  bool m_displayClockedProcessor{false};
+  CVideoProcessorDisplayClock m_processorClock;
+  unsigned int m_processorTicks{0};
+  unsigned int m_processorHeld{0};
+  unsigned int m_processorDrops{0};
 
   std::deque<int> m_free;
   std::deque<int> m_queued;

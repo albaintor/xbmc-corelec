@@ -47,6 +47,7 @@ public:
   bool ConfigChanged(const VideoPicture& picture) override;
   void ReleaseBuffer(int index) override;
   bool NeedBuffer(int index) override;
+  void SetProcessorPresentation(int index, double position, uint64_t tick) override;
 
 protected:
   bool CreateTexture(int index) override;
@@ -71,6 +72,10 @@ private:
   std::chrono::steady_clock::time_point m_sampleStart{};
   unsigned int m_drawn{0};
   unsigned int m_originals{0};
+  int m_clockIndex{-1};
+  double m_clockPosition{0.0};
+  uint64_t m_clockTick{0};
+  uint64_t m_renderedTick{0};
   int m_renderedIndex{-1}; //!< the add-on only keeps the textures of its latest picture
 
   std::array<Upload, 2> m_uploads; //!< the current and the next picture of a software decoder
