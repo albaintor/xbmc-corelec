@@ -19,42 +19,39 @@
 #include "windowing/Resolution.h"
 #include "windowing/WinSystem.h"
 
+#include <algorithm>
 #include <cmath>
+#include <string>
 #include <utility>
 
 using namespace ADDON;
 
-AddonInfoPtr CAddonVideoProcessor::GetSelected()
+std::vector<AddonInfoPtr> CAddonVideoProcessor::GetEnabled()
 {
-  const std::string id = CServiceBroker::GetSettingsComponent()->GetSettings()->GetString(
+  std::vector<AddonInfoPtr> addons;
+  CServiceBroker::GetAddonMgr().GetAddonInfos(addons, true, AddonType::VIDEOPROCESSOR);
+  const std::string preferred = CServiceBroker::GetSettingsComponent()->GetSettings()->GetString(
       CSettings::SETTING_VIDEOPLAYER_VIDEOPROCESSOR);
-  const CAddonMgr& manager = CServiceBroker::GetAddonMgr();
-  if (id.empty())
-  {
-    // Without a choice, the one that is there
-    std::vector<AddonInfoPtr> enabled;
-    manager.GetAddonInfos(enabled, true, AddonType::VIDEOPROCESSOR);
-    return enabled.size() == 1 ? enabled.front() : nullptr;
-  }
-  if (manager.IsAddonDisabled(id))
-    return nullptr;
-  return manager.GetAddonInfo(id, AddonType::VIDEOPROCESSOR);
+  std::ranges::stable_partition(addons, [&preferred](const AddonInfoPtr& addon)
+                                { return addon->ID() == preferred; });
+  return addons;
 }
 
 std::shared_ptr<CAddonVideoProcessor> CAddonVideoProcessor::Create(
     const VIDEO_PROCESSOR_STREAM& stream)
 {
-  const AddonInfoPtr info = GetSelected();
-  if (!info)
-    return nullptr;
-
-  auto processor = std::make_shared<CAddonVideoProcessor>(info, stream);
-  const bool opened = processor->Open();
-  const VIDEO_PROCESSOR_OUTPUT& output = processor->GetOutput();
-  CLog::LogF(LOGINFO, "{} {} {}x{} {} bit at {:.3f} fps, output {}x{} at {:.3f} fps", info->ID(),
-             opened ? "processes" : "does not process", stream.width, stream.height,
-             stream.bit_depth, stream.fps, output.width, output.height, output.fps);
-  return opened ? processor : nullptr;
+  for (const AddonInfoPtr& info : GetEnabled())
+  {
+    auto processor = std::make_shared<CAddonVideoProcessor>(info, stream);
+    const bool opened = processor->Open();
+    const VIDEO_PROCESSOR_OUTPUT& output = processor->GetOutput();
+    CLog::LogF(LOGINFO, "{} {} {}x{} {} bit at {:.3f} fps, output {}x{} at {:.3f} fps", info->ID(),
+               opened ? "processes" : "does not process", stream.width, stream.height,
+               stream.bit_depth, stream.fps, output.width, output.height, output.fps);
+    if (opened)
+      return processor;
+  }
+  return nullptr;
 }
 
 CAddonVideoProcessor::CAddonVideoProcessor(const AddonInfoPtr& addonInfo,

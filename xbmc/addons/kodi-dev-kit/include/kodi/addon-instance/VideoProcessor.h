@@ -27,7 +27,10 @@ namespace addon
 /// `kodi.videoprocessor` as extension point in its `addon.xml`.
 ///
 /// Kodi keeps decoding, timestamps, A/V sync, the conversion to RGB and
-/// composition. One instance is created for each format of a video stream.
+/// composition. One instance is created for each format of a video stream. The
+/// enabled add-ons are asked in turn, and the first whose @ref Open returns true
+/// processes the stream alone.
+///
 /// @ref Render and @ref ReleaseGraphics are called on the render thread, where
 /// the add-on restores the graphics state that it changes, and the others on the
 /// decoder thread.
@@ -56,7 +59,7 @@ public:
   /// @param[in] stream The source pictures
   /// @param[in,out] output The pictures to render, the same as the source on
   ///                       entry. Kodi sets up the display for them.
-  /// @return false to leave this stream unprocessed
+  /// @return false to leave this stream to the next add-on, or unprocessed
   ///
   virtual bool Open(const VIDEO_PROCESSOR_STREAM& stream, VIDEO_PROCESSOR_OUTPUT& output) = 0;
   //----------------------------------------------------------------------------

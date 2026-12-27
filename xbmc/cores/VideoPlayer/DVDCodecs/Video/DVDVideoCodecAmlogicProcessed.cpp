@@ -88,17 +88,20 @@ bool CDVDVideoCodecAmlogicProcessed::OpenSoftware()
 
   if (m_mvc)
   {
-    ADDON::AddonInfoPtr addon = CAddonVideoProcessor::GetSelected();
-    // The add-on finds out by itself, its interface does not know the profiles of MVC
+    // The add-ons find out by themselves, their interface does not know the profiles of MVC
     hints.profile = AV_PROFILE_UNKNOWN;
-    m_software =
-        addon ? std::make_unique<CAddonVideoCodec>(m_processInfo, addon, nullptr) : nullptr;
-    if (!m_software || !m_software->Open(hints, m_options))
+    for (ADDON::AddonInfoPtr addon : CAddonVideoProcessor::GetEnabled())
     {
-      CLog::LogF(LOGWARNING, "the add-on does not decode 3D MVC, playing one view");
+      m_software = std::make_unique<CAddonVideoCodec>(m_processInfo, addon, nullptr);
+      if (m_software->Open(hints, m_options))
+        break;
+      m_software.reset();
+    }
+    if (!m_software)
+    {
+      CLog::LogF(LOGWARNING, "no add-on decodes 3D MVC, playing one view");
       hints = m_hints;
       hints.codecOptions |= CODEC_FORCE_SOFTWARE;
-      m_software.reset();
       m_mvc = false;
       m_oneView = true;
     }

@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 /*!
  * \brief A video processing add-on opened for one format.
@@ -22,12 +23,12 @@
 class CAddonVideoProcessor : public ADDON::IAddonInstanceHandler
 {
 public:
-  //! \return nullptr when none is selected or it is not available
-  static ADDON::AddonInfoPtr GetSelected();
+  //! \return The enabled add-ons, the one preferred in the settings first
+  static std::vector<ADDON::AddonInfoPtr> GetEnabled();
 
   /*!
-   * \brief Open the add-on selected in the settings.
-   * \return nullptr when it is not available or does not process this stream
+   * \brief Open the first of the enabled add-ons that processes this stream.
+   * \return nullptr when none does
    */
   static std::shared_ptr<CAddonVideoProcessor> Create(const VIDEO_PROCESSOR_STREAM& stream);
 

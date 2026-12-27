@@ -111,7 +111,7 @@
         </setting>
       </group>
       <group id="3" label="14231">
-        <setting id="videoplayer.videoprocessor" type="addon" label="40870" help="40871">
+        <setting id="videoplayer.videoprocessor" type="addon" label="40871" help="40872">
           <visible>false</visible>
           <level>2</level>
           <default></default>

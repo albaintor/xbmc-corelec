@@ -100,7 +100,7 @@ void CDVDVideoCodecProcessor::Register(Describe describe)
       "addon_processor",
       [describe](CProcessInfo& processInfo) -> std::unique_ptr<CDVDVideoCodec>
       {
-        if (!CAddonVideoProcessor::GetSelected())
+        if (CAddonVideoProcessor::GetEnabled().empty())
           return nullptr;
         return std::make_unique<CDVDVideoCodecProcessor>(processInfo, describe);
       });
