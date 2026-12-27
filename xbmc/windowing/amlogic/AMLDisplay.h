@@ -36,6 +36,7 @@ public:
   uint32_t GetFBId() { return m_drm_fb->fb_id; }
   bool LockFrontBuffer(int fd);
 private:
+  uint64_t FindCompression(int width, int height);
   struct drm_fb* GetFBFromBo(int fd, struct gbm_bo* bo);
 
   struct GbmDeviceDeleter

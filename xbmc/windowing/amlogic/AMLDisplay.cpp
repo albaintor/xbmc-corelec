@@ -4,6 +4,7 @@
  *  SPDX-License-Identifier: GPL-2.0-or-later
  *  See LICENSES/README.md for more information.
  */
+#include <dlfcn.h>
 #include <drm_fourcc.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
@@ -22,10 +23,34 @@
 #include "utils/RegExp.h"
 #include "windowing/GraphicContext.h"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace
 {
+constexpr uint64_t Afbc(uint64_t flags)
+{
+  return DRM_FORMAT_MOD_ARM_AFBC(flags | AFBC_FORMAT_MOD_SPARSE | AFBC_FORMAT_MOD_SPLIT);
+}
+
+// What the OSD planes can read, see afbc_modifier in meson_plane.c
+constexpr uint64_t COMPRESSED[] = {
+    Afbc(AFBC_FORMAT_MOD_BLOCK_SIZE_16x16),
+    Afbc(AFBC_FORMAT_MOD_BLOCK_SIZE_16x16 | AFBC_FORMAT_MOD_YTR),
+    Afbc(AFBC_FORMAT_MOD_BLOCK_SIZE_16x16 | AFBC_FORMAT_MOD_YTR | AFBC_FORMAT_MOD_TILED |
+         AFBC_FORMAT_MOD_SC),
+    Afbc(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8),
+    Afbc(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 | AFBC_FORMAT_MOD_YTR),
+    Afbc(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 | AFBC_FORMAT_MOD_YTR | AFBC_FORMAT_MOD_TILED |
+         AFBC_FORMAT_MOD_SC),
+};
+
+bool IsCompressed(uint64_t modifier)
+{
+  return std::find(std::begin(COMPRESSED), std::end(COMPRESSED), modifier) != std::end(COMPRESSED);
+}
+
 constexpr float FractionalRate(float rate)
 {
   return rate / 1.001f;
@@ -60,8 +85,14 @@ bool CAMLGBMUtils::CreateSurface(int width, int height, uint32_t format)
 {
   m_buffer.reset();
   m_drm_fb = nullptr;
+  m_format = format;
 
   uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
+
+  // The GPU writes and the display reads the whole surface at each refresh. The one of full width
+  // 3D is twice as large and slows down the MVC decoder, so have it compressed (without loss).
+  if (width > 1920 && height <= 1080 && access("/storage/.config/am9-linear-surface", F_OK) != 0)
+    modifier = FindCompression(width, height);
 
   // First try modifier-aware surface
   m_surface.reset(gbm_surface_create_with_modifiers(GetDevice(),
@@ -70,6 +101,12 @@ bool CAMLGBMUtils::CreateSurface(int width, int height, uint32_t format)
                                                     format,
                                                     &modifier,
                                                     1));
+  if (!m_surface && modifier != DRM_FORMAT_MOD_LINEAR)
+  {
+    CLog::Log(LOGWARNING, "AML surface: no compressed surface: {}", strerror(errno));
+    modifier = DRM_FORMAT_MOD_LINEAR;
+    m_surface.reset(gbm_surface_create_with_modifiers(GetDevice(), width, height, format, &modifier, 1));
+  }
 
   // Fallback to legacy create if modifiers are not supported
   if (!m_surface)
@@ -91,9 +128,36 @@ bool CAMLGBMUtils::CreateSurface(int width, int height, uint32_t format)
   CLog::Log(LOGDEBUG, "CAMLGBMUtils::{} - created surface with size {}x{}", __FUNCTION__, width,
             height);
 
-  m_format = format;
-
   return true;
+}
+
+uint64_t CAMLGBMUtils::FindCompression(int width, int height)
+{
+  // Not every driver exports it
+  static const auto create = reinterpret_cast<gbm_bo* (*)(gbm_device*, uint32_t, uint32_t, uint32_t,
+                                                          const uint64_t*, unsigned int)>(
+      dlsym(RTLD_DEFAULT, "gbm_bo_create_with_modifiers"));
+
+  // Go as far as a framebuffer: a refusal later on would leave the screen black
+  gbm_bo* bo = create ? create(GetDevice(), width, height, m_format, COMPRESSED,
+                               std::size(COMPRESSED))
+                      : nullptr;
+  uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
+  if (bo)
+  {
+    const uint64_t offered = gbm_bo_get_modifier(bo);
+    const bool accepted =
+        IsCompressed(offered) && GetFBFromBo(gbm_device_get_fd(GetDevice()), bo) != nullptr;
+    CLog::Log(LOGINFO, "AML surface: {}x{} compression {:#x} stride {} {}", width, height, offered,
+              gbm_bo_get_stride(bo), accepted ? "accepted" : "refused");
+    if (accepted)
+      modifier = offered;
+    gbm_bo_destroy(bo);
+  }
+  else
+    CLog::Log(LOGINFO, "AML surface: no compression from the GPU driver ({})",
+              create ? strerror(errno) : "no such call");
+  return modifier;
 }
 
 struct drm_fb* CAMLGBMUtils::GetFBFromBo(int fd, struct gbm_bo* bo)
@@ -132,13 +196,19 @@ struct drm_fb* CAMLGBMUtils::GetFBFromBo(int fd, struct gbm_bo* bo)
   if (modifiers[0] && modifiers[0] != DRM_FORMAT_MOD_INVALID)
     flags |= DRM_MODE_FB_MODIFIERS;
 
+  // The driver of the display takes the width of a compressed picture from the stride
+  const bool compressed = IsCompressed(modifiers[0]);
+  if (compressed)
+    strides[0] = std::max(strides[0], (width + 31) / 32 * 32 * 4);
+
   int ret = drmModeAddFB2WithModifiers(fd, width, height, fb->format, handles, strides, offsets,
                                        modifiers, &fb->fb_id, flags);
 
   if (ret < 0)
   {
-    ret = drmModeAddFB2(fd, width, height, fb->format, handles, strides, offsets, &fb->fb_id,
-                        flags);
+    if (!compressed)
+      ret = drmModeAddFB2(fd, width, height, fb->format, handles, strides, offsets, &fb->fb_id,
+                          flags);
 
     if (ret < 0)
     {
