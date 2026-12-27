@@ -12,6 +12,7 @@
 #include "DVDCodecs/DVDFactoryCodec.h"
 #include "DVDCodecs/Overlay/DVDOverlay.h"
 #include "DVDCodecs/Video/DVDVideoCodecFFmpeg.h"
+#include "DVDCodecs/Video/DVDVideoCodecProcessor.h"
 #include "ServiceBroker.h"
 #include "cores/VideoPlayer/Interface/DemuxPacket.h"
 #include "cores/VideoPlayer/Interface/TimingConstants.h"
@@ -361,7 +362,9 @@ void CVideoPlayerVideo::Process()
     if (onlyPrioMsgs)
     {
       iPriority = 1;
-      timeout = 1ms;
+      // A completed source pair can be followed immediately by another.
+      timeout = m_processorDrainNext && !m_paused && m_outputSate != OUTPUT_AGAIN ? 0ms : 1ms;
+      m_processorDrainNext = false;
     }
 
     std::shared_ptr<CDVDMsg> pMsg;
@@ -701,6 +704,10 @@ void CVideoPlayerVideo::UpdatePlayerInfo()
 bool CVideoPlayerVideo::ProcessDecoderOutput(double &frametime, double &pts)
 {
   CDVDVideoCodec::VCReturn decoderState = m_pVideoCodec->GetPicture(&m_picture);
+  const auto* processed = decoderState == CDVDVideoCodec::VC_PICTURE ?
+                              dynamic_cast<const CVideoBufferProcessed*>(m_picture.videoBuffer) :
+                              nullptr;
+  m_processorDrainNext = processed && processed->displayClockDuration > 0.0;
 
   if (decoderState == CDVDVideoCodec::VC_BUFFER)
   {
@@ -791,7 +798,8 @@ bool CVideoPlayerVideo::ProcessDecoderOutput(double &frametime, double &pts)
     else
       m_retryProgressive = 0;
 
-    m_picture.iDuration = frametime;
+    if (!m_processorDrainNext)
+      m_picture.iDuration = frametime;
 
     // validate picture timing,
     // if both dts/pts invalid, use pts calculated from picture.iDuration

@@ -269,6 +269,7 @@ bool CRenderManager::Configure()
     m_displayClockedProcessor = processed && processed->displayClockDuration > 0.0;
 #if defined(HAS_LIBAMCODEC)
     const bool fullSbs = m_displayClockedProcessor && m_pConfigPicture->iWidth >= 3840 &&
+                         access("/storage/.config/am9-full-sbs", F_OK) == 0 &&
                          access("/storage/.config/am9-half-sbs", F_OK) != 0;
     CServiceBroker::GetWinSystem()->GetGfxContext().SetFullSbs(fullSbs);
     if (m_displayClockedProcessor)
@@ -1511,6 +1512,10 @@ bool CRenderManager::PrepareDisplayClockedFrame()
   }
   if (m_processorClock.tick != previousTick && !paused)
   {
+    // A fresh synthesis phase is a new image even if the decoder has not
+    // supplied a new pair. Request a GUI frame independently of decoder PTS.
+    // Do not change the queue's PRESENT_* state (seek/reconfigure depend on it).
+    OVERLAY::MarkDirty();
     if (sample > end + 1000.0)
       ++m_processorHeld;
     if (++m_processorTicks == 300)

@@ -15,6 +15,7 @@
 #include "cores/VideoPlayer/Interface/DemuxPacket.h"
 #include "rendering/RenderSystemTypes.h"
 #include "utils/HDRCapabilities.h"
+#include "utils/log.h"
 #include "windowing/GraphicContext.h"
 #include "windowing/WinSystem.h"
 #if defined(TARGET_LINUX) || defined(TARGET_FREEBSD)
@@ -308,11 +309,20 @@ bool CDVDVideoCodecProcessor::OpenProcessor(const VideoPicture& picture)
     // The hardware decoder gives one full-resolution picture per eye. Keep the
     // pair in the queue, not each synthetic picture, to preserve its decoding lead.
     m_displayClocked = stream.decoded.stereo == VIDEO_PROCESSOR_STEREO_LEFT_RIGHT &&
-                       stream.decoded.width == 2 * picture.iWidth &&
+                       (stream.decoded.width == 2 * picture.iWidth ||
+                        (stream.decoded.width >= 3840 && stream.decoded.height <= 1088)) &&
+                       stream.layout == VIDEO_PROCESSOR_LAYOUT_PLANAR &&
+                       dynamic_cast<CVideoBufferDRMPRIME*>(picture.videoBuffer) &&
                        m_processor->GetOutput().format.stereo == stream.decoded.stereo &&
                        fps > m_sourceFps;
 #endif
   }
+#if defined(HAS_LIBAMCODEC)
+  CLog::Log(LOGINFO,
+            "Video processor cadence decoder={} source={}x{} packed={}x{} {:.3f}->{:.3f} displayClocked={}",
+            m_name, picture.iWidth, picture.iHeight, stream.decoded.width, stream.decoded.height, m_sourceFps,
+            fps, m_displayClocked);
+#endif
   return true;
 }
 
