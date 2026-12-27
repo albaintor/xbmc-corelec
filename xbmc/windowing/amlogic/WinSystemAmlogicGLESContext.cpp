@@ -156,6 +156,13 @@ bool CWinSystemAmlogicGLESContext::CreateNewWindow(const std::string& name,
     return false;
   }
 
+  // The mode parser knows the GUI preference, not the live GBM surface.
+  if (m_bWindowCreated)
+  {
+    current_resolution.iWidth = m_nWidth;
+    current_resolution.iHeight = m_nHeight;
+  }
+
   const std::string new_hdrStr = CStreamDetails::HdrTypeToString(hdrType);
   const std::string old_hdrStr = CStreamDetails::HdrTypeToString(m_hdrType);
   CLog::Log(LOGDEBUG,
