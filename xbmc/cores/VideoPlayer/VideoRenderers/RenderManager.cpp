@@ -1454,9 +1454,9 @@ bool CRenderManager::PrepareDisplayClockedFrame()
   const double anchor = active >= 0 && active != m_offTimelineSource ? m_Queue[active].pts
                                                                     : m_Queue[head].pts;
   const uint64_t previousTick = m_processorClock.tick;
-  const double sample = m_processorClock.Sample(clock + latency, anchor,
-                                                 display > 0.0 ? display : m_fps, paused,
-                                                 m_forceNext);
+  const double sample = m_processorClock.Sample(
+      clock + latency, anchor, display > 0.0 ? display : static_cast<double>(m_fps), paused,
+      m_forceNext);
 
   int chosen = -1;
   if (!paused || m_forceNext || active < 0)
