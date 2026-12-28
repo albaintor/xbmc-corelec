@@ -268,7 +268,7 @@ void CWinSystemAmlogic::HotplugEvent()
     if (res != RES_DESKTOP)
     {
       const RESOLUTION_INFO desktop = CDisplaySettings::GetInstance().GetResolutionInfo(res);
-      CDisplaySettings::GetInstance().GetResolutionInfo(RES_DESKTOP) = desktop;
+      CDisplaySettings::GetInstance().SetResolutionInfo(RES_DESKTOP, desktop);
     }
 
     CLog::Log(LOGDEBUG, "CWinSystemAmlogic - HotplugEvent, preferred mode: {}, display mode: {}",
@@ -484,7 +484,7 @@ void CWinSystemAmlogic::RefreshResolutions()
        fabs(resDesktop.fRefreshRate - res.fRefreshRate) < FLT_EPSILON)
     {
       // update desktop resolution
-      CDisplaySettings::GetInstance().GetResolutionInfo(RES_DESKTOP) = res;
+      CDisplaySettings::GetInstance().SetResolutionInfo(RES_DESKTOP, res);
     }
   }
 }

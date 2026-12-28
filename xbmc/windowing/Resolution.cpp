@@ -102,7 +102,7 @@ RESOLUTION CResolutionUtils::ChooseProcessedResolution(float fps, int width, int
   {
     if (candidate < RES_DESKTOP)
       continue;
-    const RESOLUTION_INFO info = display.GetResolutionInfo(candidate);
+    const RESOLUTION_INFO info = display.CopyResolutionInfo(candidate);
     if (!(info.dwFlags & D3DPRESENTFLAG_PROGRESSIVE) || (info.dwFlags & D3DPRESENTFLAG_MODEMASK) ||
         !MathUtils::FloatEquals(info.fRefreshRate, fps, 0.01f) || info.iScreenWidth < 1920 ||
         info.iScreenWidth > 3840 || info.iScreenHeight < 1080 || info.iScreenHeight < bestHeight ||
