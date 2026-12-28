@@ -67,6 +67,9 @@ extern "C"
   /// An output of any size is shown in the display ratio of the decoded picture,
   /// and so is each view of a 3D output. When the add-on changes the layout of
   /// views in full size, such as 3840x1080, it is the ratio of one of them.
+  /// Unless the container states that ratio, Kodi takes views for full size only
+  /// when the ratio of the whole decoded picture is above 2.6:1 side by side, or
+  /// below 1.25:1 top and bottom. Others, such as 2560x1024, are stretched.
   typedef struct VIDEO_PROCESSOR_FORMAT
   {
     unsigned int width;
